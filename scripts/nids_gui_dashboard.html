@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI-NIDS GUI Dashboard</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+            background: #0d1117;
+            color: #c9d1d9;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+        .header {
+            background: #161b22;
+            border-bottom: 1px solid #30363d;
+            padding: 10px 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .header h1 { font-size: 16px; color: #58a6ff; }
+        .header .status { font-size: 12px; color: #8b949e; }
+        .header .status .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+        .dot.green { background: #3fb950; }
+        .dot.red { background: #f85149; }
+        .dot.yellow { background: #d29922; }
+        .main { display: flex; flex: 1; overflow: hidden; }
+        .sidebar {
+            width: 260px;
+            background: #161b22;
+            border-right: 1px solid #30363d;
+            padding: 10px;
+            overflow-y: auto;
+        }
+        .sidebar h3 { font-size: 11px; text-transform: uppercase; color: #8b949e; margin: 15px 0 8px 0; }
+        .sidebar a {
+            display: block;
+            padding: 6px 10px;
+            color: #c9d1d9;
+            text-decoration: none;
+            border-radius: 4px;
+            font-size: 13px;
+            margin-bottom: 2px;
+        }
+        .sidebar a:hover { background: #21262d; color: #58a6ff; }
+        .sidebar a.active { background: #1f6feb; color: #fff; }
+        .content { flex: 1; padding: 15px; overflow-y: auto; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+        .card {
+            background: #161b22;
+            border: 1px solid #30363d;
+            border-radius: 6px;
+            padding: 14px;
+        }
+        .card h4 { font-size: 12px; color: #8b949e; text-transform: uppercase; margin-bottom: 8px; }
+        .card .value { font-size: 22px; font-weight: bold; color: #58a6ff; }
+        .card .sub { font-size: 11px; color: #8b949e; margin-top: 4px; }
+        table { width: 100%; border-collapse: collapse; font-size: 12px; }
+        th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #21262d; }
+        th { color: #8b949e; font-weight: normal; text-transform: uppercase; font-size: 11px; }
+        .badge {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 12px;
+            font-size: 11px;
+            font-weight: bold;
+        }
+        .badge.running { background: #033a1d; color: #3fb950; border: 1px solid #3fb950; }
+        .badge.stopped { background: #4c1818; color: #f85149; border: 1px solid #f85149; }
+        .badge.not_found { background: #4c3800; color: #d29922; border: 1px solid #d29922; }
+        .badge.ok { background: #033a1d; color: #3fb950; border: 1px solid #3fb950; }
+        .badge.error { background: #4c1818; color: #f85149; border: 1px solid #f85149; }
+        .btn {
+            background: #238636;
+            color: #fff;
+            border: none;
+            padding: 6px 14px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 12px;
+            font-family: inherit;
+        }
+        .btn:hover { background: #2ea043; }
+        .btn.secondary { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; }
+        .btn.secondary:hover { background: #30363d; }
+        .form-group { margin-bottom: 10px; }
+        .form-group label { display: block; font-size: 11px; color: #8b949e; margin-bottom: 3px; }
+        .form-group input, .form-group select {
+            width: 100%;
+            background: #0d1117;
+            border: 1px solid #30363d;
+            color: #c9d1d9;
+            padding: 6px 8px;
+            border-radius: 4px;
+            font-family: inherit;
+            font-size: 12px;
+        }
+        .form-group input:focus, .form-group select:focus { outline: none; border-color: #58a6ff; }
+        .section { margin-bottom: 20px; }
+        .section-title {
+            font-size: 13px;
+            color: #58a6ff;
+            border-bottom: 1px solid #30363d;
+            padding-bottom: 6px;
+            margin-bottom: 10px;
+        }
+        .alert-row { font-size: 12px; padding: 4px 0; border-bottom: 1px solid #21262d; }
+        .alert-row .time { color: #8b949e; }
+        .alert-row .sev-critical { color: #f85149; font-weight: bold; }
+        .alert-row .sev-high { color: #ff7b72; }
+        .alert-row .sev-medium { color: #d29922; }
+        .alert-row .sev-low { color: #3fb950; }
+        .toast {
+            position: fixed; bottom: 20px; right: 20px;
+            background: #238636; color: #fff;
+            padding: 10px 16px; border-radius: 6px;
+            font-size: 12px; display: none;
+        }
+        .toast.show { display: block; }
+        .toast.error { background: #f85149; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>AI-NIDS GUI Dashboard</h1>
+        <div class="status">
+            <span class="dot" id="statusDot"></span>
+            <span id="statusText">Connecting...</span>
+        </div>
+    </div>
+    <div class="main">
+        <div class="sidebar">
+            <h3>Monitor</h3>
+            <a href="#" class="active" onclick="showSection('overview', this)">Overview</a>
+            <a href="#" onclick="showSection('components', this)">Components</a>
+            <a href="#" onclick="showSection('alerts', this)">Alerts</a>
+            <a href="#" onclick="showSection('stream', this)">Live Stream</a>
+            <h3>Configure</h3>
+            <a href="#" onclick="showSection('urls', this)">URL / IP Settings</a>
+            <a href="#" onclick="showSection('env', this)">Environment</a>
+            <h3>Actions</h3>
+            <a href="#" onclick="startStack()">Start Full Stack</a>
+            <a href="#" onclick="stopStack()">Stop Full Stack</a>
+            <a href="#" onclick="refreshAll()">Refresh Now</a>
+        </div>
+        <div class="content">
+            <!-- Overview -->
+            <div id="section-overview">
+                <div class="section">
+                    <div class="section-title">System Overview</div>
+                    <div class="grid" id="overviewGrid"></div>
+                </div>
+            </div>
+            <!-- Components -->
+            <div id="section-components" style="display:none;">
+                <div class="section">
+                    <div class="section-title">Components</div>
+                    <table>
+                        <thead><tr><th>Component</th><th>Status</th><th>PID</th><th>Binary</th></tr></thead>
+                        <tbody id="componentsTable"></tbody>
+                    </table>
+                </div>
+            </div>
+            <!-- Alerts -->
+            <div id="section-alerts" style="display:none;">
+                <div class="section">
+                    <div class="section-title">Recent Alerts</div>
+                    <div style="margin-bottom:10px;">
+                        <select id="alertSeverity" onchange="loadAlerts()" style="background:#0d1117;color:#c9d1d9;border:1px solid #30363d;padding:4px 8px;border-radius:4px;font-family:inherit;font-size:12px;">
+                            <option value="">All severities</option>
+                            <option value="critical">Critical</option>
+                            <option value="high">High</option>
+                            <option value="medium">Medium</option>
+                            <option value="low">Low</option>
+                        </select>
+                        <input type="number" id="alertLimit" value="20" min="1" max="200" style="width:60px;background:#0d1117;color:#c9d1d9;border:1px solid #30363d;padding:4px 8px;border-radius:4px;font-family:inherit;font-size:12px;" onchange="loadAlerts()">
+                    </div>
+                    <div id="alertsList"></div>
+                </div>
+            </div>
+            <!-- Live Stream -->
+            <div id="section-stream" style="display:none;">
+                <div class="section">
+                    <div class="section-title">Live Alert Stream (SSE)</div>
+                    <div id="streamBox" style="background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:10px;height:400px;overflow-y:auto;font-size:12px;"></div>
+                    <button class="btn secondary" style="margin-top:8px;" onclick="connectStream()">Connect Stream</button>
+                    <button class="btn secondary" style="margin-top:8px;" onclick="disconnectStream()">Disconnect</button>
+                </div>
+            </div>
+            <!-- URL / IP Settings -->
+            <div id="section-urls" style="display:none;">
+                <div class="section">
+                    <div class="section-title">URL & IP Configuration</div>
+                    <div class="card">
+                        <form id="urlForm" onsubmit="saveUrls(event)">
+                            <div class="form-group"><label>API Host</label><input id="api_host" name="api_host"></div>
+                            <div class="form-group"><label>API Port</label><input id="api_port" name="api_port" type="number"></div>
+                            <div class="form-group"><label>API URL</label><input id="api_url" name="api_url"></div>
+                            <div class="form-group"><label>Kafka Broker</label><input id="kafka_broker" name="kafka_broker"></div>
+                            <div class="form-group"><label>Kafka URL</label><input id="kafka_url" name="kafka_url"></div>
+                            <div class="form-group"><label>Elasticsearch Host</label><input id="es_host" name="es_host"></div>
+                            <div class="form-group"><label>Elasticsearch Port</label><input id="es_port" name="es_port" type="number"></div>
+                            <div class="form-group"><label>Elasticsearch URL</label><input id="es_url" name="es_url"></div>
+                            <div class="form-group"><label>Kibana Host</label><input id="kibana_host" name="kibana_host"></div>
+                            <div class="form-group"><label>Kibana Port</label><input id="kibana_port" name="kibana_port" type="number"></div>
+                            <div class="form-group"><label>Kibana URL</label><input id="kibana_url" name="kibana_url"></div>
+                            <button type="submit" class="btn">Save Configuration</button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+            <!-- Environment -->
+            <div id="section-env" style="display:none;">
+                <div class="section">
+                    <div class="section-title">Environment Variables</div>
+                    <div class="card">
+                        <pre id="envOutput" style="background:#0d1117;padding:10px;border-radius:4px;font-size:11px;overflow:auto;max-height:400px;">Loading...</pre>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="toast" id="toast"></div>
+
+    <script>
+        const API_BASE = window.location.origin;
+        let eventSource = null;
+
+        function showSection(id, el) {
+            document.querySelectorAll('[id^="section-"]').forEach(s => s.style.display = 'none');
+            document.getElementById('section-' + id).style.display = 'block';
+            document.querySelectorAll('.sidebar a').forEach(a => a.classList.remove('active'));
+            if (el) el.classList.add('active');
+            if (id === 'alerts') loadAlerts();
+            if (id === 'urls') loadUrls();
+            if (id === 'env') loadEnv();
+            if (id === 'overview' || id === 'components') refreshAll();
+        }
+
+        async function api(path, opts = {}) {
+            const res = await fetch(API_BASE + path, {
+                headers: {'Content-Type': 'application/json'},
+                ...opts,
+            });
+            return res.json();
+        }
+
+        function toast(msg, isError = false) {
+            const t = document.getElementById('toast');
+            t.textContent = msg;
+            t.className = 'toast show' + (isError ? ' error' : '');
+            setTimeout(() => t.className = 'toast', 2500);
+        }
+
+        async function refreshAll() {
+            await Promise.all([loadHealth(), loadOverview(), loadComponents()]);
+        }
+
+        async function loadHealth() {
+            try {
+                const data = await api('/health');
+                const dot = document.getElementById('statusDot');
+                const text = document.getElementById('statusText');
+                dot.className = 'dot green';
+                text.textContent = `API ${data.version} | ${data.timestamp}`;
+            } catch (e) {
+                document.getElementById('statusDot').className = 'dot red';
+                document.getElementById('statusText').textContent = 'API unreachable';
+            }
+        }
+
+        async function loadOverview() {
+            try {
+                const data = await api('/status');
+                const grid = document.getElementById('overviewGrid');
+                grid.innerHTML = `
+                    <div class="card"><h4>Overall Status</h4><div class="value" style="color:${data.overall==='healthy'?'#3fb950':'#d29922'}">${data.overall}</div><div class="sub">${data.components.length} components</div></div>
+                    <div class="card"><h4>Alerts</h4><div class="value">${data.alert_count}</div><div class="sub">Total logged</div></div>
+                    <div class="card"><h4>Interface</h4><div class="value" style="font-size:16px;">${data.interface || '-'}</div><div class="sub">Mode: ${data.mode || '-'}</div></div>
+                    <div class="card"><h4>Running</h4><div class="value" style="font-size:16px;">${data.components.filter(c => c.status === 'running').length}/${data.components.length}</div><div class="sub">Components active</div></div>
+                `;
+            } catch (e) {
+                document.getElementById('overviewGrid').innerHTML = '<div class="card"><h4>Error</h4><div class="value" style="color:#f85149">API unreachable</div></div>';
+            }
+        }
+
+        async function loadComponents() {
+            try {
+                const data = await api('/status');
+                const tbody = document.getElementById('componentsTable');
+                tbody.innerHTML = data.components.map(c => `
+                    <tr>
+                        <td>${c.name}</td>
+                        <td><span class="badge ${c.status}">${c.status}</span></td>
+                        <td>${c.pid || '-'}</td>
+                        <td style="color:#8b949e;font-size:11px;">${c.binary_path || '-'}</td>
+                    </tr>
+                `).join('');
+            } catch (e) {
+                document.getElementById('componentsTable').innerHTML = '<tr><td colspan="4" style="color:#f85149;">API unreachable</td></tr>';
+            }
+        }
+
+        async function loadAlerts() {
+            const limit = parseInt(document.getElementById('alertLimit').value) || 20;
+            const sev = document.getElementById('alertSeverity').value;
+            const qs = new URLSearchParams({ limit, ...(sev ? { severity: sev } : {}) });
+            try {
+                const data = await api('/alerts?' + qs.toString());
+                const list = document.getElementById('alertsList');
+                if (!data || !Array.isArray(data) || data.length === 0) {
+                    list.innerHTML = '<div style="color:#8b949e;padding:10px;">No alerts found.</div>';
+                    return;
+                }
+                list.innerHTML = data.map(a => `
+                    <div class="alert-row">
+                        <span class="time">${a.timestamp ? a.timestamp.substring(0,19) : ''}</span>
+                        <span class="sev-${a.severity || 'low'}">[${(a.severity || 'low').toUpperCase()}]</span>
+                        ${a.type || ''}
+                        <span style="color:#8b949e;">from ${a.src_ip || ''}</span>
+                        <span style="color:#8b949e;">conf ${((a.confidence || 0) * 100).toFixed(1)}%</span>
+                        <span style="color:#8b949e;">via ${a.model || ''}</span>
+                    </div>
+                `).join('');
+            } catch (e) {
+                document.getElementById('alertsList').innerHTML = '<div style="color:#f85149;">Failed to load alerts.</div>';
+            }
+        }
+
+        function connectStream() {
+            if (eventSource) eventSource.close();
+            const box = document.getElementById('streamBox');
+            box.innerHTML += '<div style="color:#3fb950;">Connecting to stream...</div>';
+            eventSource = new EventSource(API_BASE + '/alerts/stream');
+            eventSource.onmessage = (e) => {
+                try {
+                    const a = JSON.parse(e.data);
+                    const div = document.createElement('div');
+                    div.className = 'alert-row';
+                    div.innerHTML = `<span class="time">${a.timestamp ? a.timestamp.substring(0,19).replace('T',' ') : ''}</span> <span class="sev-${a.severity || 'low'}">[${(a.severity || 'low').toUpperCase()}]</span> ${a.type || ''} from ${a.src_ip || ''} via ${a.model || ''}`;
+                    box.appendChild(div);
+                    box.scrollTop = box.scrollHeight;
+                    if (box.children.length > 200) box.removeChild(box.firstChild);
+                } catch (err) { console.error(err); }
+            };
+            eventSource.onerror = () => {
+                box.innerHTML += '<div style="color:#f85149;">Stream error or closed.</div>';
+                eventSource.close();
+            };
+        }
+
+        function disconnectStream() {
+            if (eventSource) { eventSource.close(); eventSource = null; }
+            document.getElementById('streamBox').innerHTML += '<div style="color:#8b949e;">Stream disconnected.</div>';
+        }
+
+        async function loadUrls() {
+            try {
+                const data = await api('/config/urls');
+                if (data && data.data) {
+                    const d = data.data;
+                    document.getElementById('api_host').value = d.api_host || '0.0.0.0';
+                    document.getElementById('api_port').value = d.api_port || 8000;
+                    document.getElementById('api_url').value = d.api_url || 'http://localhost:8000';
+                    document.getElementById('kafka_broker').value = d.kafka_broker || 'localhost:9092';
+                    document.getElementById('kafka_url').value = d.kafka_url || 'kafka://localhost:9092';
+                    document.getElementById('es_host').value = d.es_host || 'localhost';
+                    document.getElementById('es_port').value = d.es_port || 9200;
+                    document.getElementById('es_url').value = d.es_url || 'http://localhost:9200';
+                    document.getElementById('kibana_host').value = d.kibana_host || 'localhost';
+                    document.getElementById('kibana_port').value = d.kibana_port || 5601;
+                    document.getElementById('kibana_url').value = d.kibana_url || 'http://localhost:5601';
+                }
+            } catch (e) { console.error(e); }
+        }
+
+        async function saveUrls(e) {
+            e.preventDefault();
+            const form = e.target;
+            const body = {
+                api_host: form.api_host.value,
+                api_port: parseInt(form.api_port.value) || 8000,
+                api_url: form.api_url.value,
+                kafka_broker: form.kafka_broker.value,
+                kafka_url: form.kafka_url.value,
+                es_host: form.es_host.value,
+                es_port: parseInt(form.es_port.value) || 9200,
+                es_url: form.es_url.value,
+                kibana_host: form.kibana_host.value,
+                kibana_port: parseInt(form.kibana_port.value) || 5601,
+                kibana_url: form.kibana_url.value,
+            };
+            try {
+                const data = await api('/config/urls', {
+                    method: 'POST',
+                    body: JSON.stringify(body),
+                });
+                if (data && data.success) {
+                    toast('URL/IP configuration saved');
+                } else {
+                    toast('Failed to save: ' + (data ? data.message : 'unknown'), true);
+                }
+            } catch (e) {
+                toast('Error saving configuration', true);
+            }
+        }
+
+        async function loadEnv() {
+            try {
+                const data = await api('/config/env');
+                const out = document.getElementById('envOutput');
+                if (data && data.data) {
+                    out.textContent = JSON.stringify(data.data, null, 2);
+                } else {
+                    out.textContent = 'No .env file found.';
+                }
+            } catch (e) {
+                document.getElementById('envOutput').textContent = 'Failed to load environment.';
+            }
+        }
+
+        async function startStack() {
+            if (!confirm('Start the full NIDS stack?')) return;
+            try {
+                const data = await api('/start', { method: 'POST', body: JSON.stringify({}) });
+                toast(data.message || 'Stack starting...');
+                setTimeout(refreshAll, 2000);
+            } catch (e) { toast('Failed to start stack', true); }
+        }
+
+        async function stopStack() {
+            if (!confirm('Stop the full NIDS stack?')) return;
+            try {
+                const data = await api('/stop', { method: 'POST', body: JSON.stringify({}) });
+                toast(data.message || 'Stack stopping...');
+                setTimeout(refreshAll, 2000);
+            } catch (e) { toast('Failed to stop stack', true); }
+        }
+
+        setInterval(() => {
+            const active = document.querySelector('.sidebar a.active');
+            if (active && (active.textContent.includes('Overview') || active.textContent.includes('Components'))) {
+                refreshAll();
+            }
+        }, 5000);
+
+        refreshAll();
+    </script>
+</body>
+</html>
