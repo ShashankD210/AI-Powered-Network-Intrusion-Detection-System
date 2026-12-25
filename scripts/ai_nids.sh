@@ -51,11 +51,11 @@ usage() {
     echo -e "${BOLD}Commands:${NC}"
     echo "  install       Install all dependencies and tools"
     echo "  setup         Create directories, configs, and Python venv"
-    echo "  train         Train ML detection models (RF, LSTM, Autoencoder)"
+    echo "  train         Train Random Forest from labeled flow CSV (--dataset PATH)"
     echo "  start         Start the full NIDS stack"
     echo "  stop          Stop all running NIDS services"
     echo "  status        Show status of all components"
-    echo "  test          Run detection tests against sample PCAP"
+    echo "  test          Run automated unit and sensor-fixture integration tests"
     echo "  dashboard     Launch Kibana dashboard in browser"
     echo "  update        Pull latest Suricata rules from Emerging Threats"
     echo "  report        Generate PDF detection report"
@@ -625,54 +625,10 @@ for line in sys.stdin:
 }
 
 cmd_test() {
-    section "Running Detection Tests"
-    # shellcheck source=/dev/null
-    source "${VENV_DIR}/bin/activate" 2>/dev/null || { error "Run '$0 install' first"; exit 1; }
-
-    python3 << 'TEST_SCRIPT'
-import numpy as np
-import pandas as pd
-import os, sys
-
-print("[TEST] Loading trained models...")
-try:
-    import joblib
-    model_dir = os.path.expanduser("~/.ai_nids/models")
-    rf = joblib.load(f"{model_dir}/rf_model.pkl")
-    scaler = joblib.load(f"{model_dir}/scaler.pkl")
-    print("[TEST] Models loaded successfully")
-except Exception as e:
-    print(f"[TEST] Could not load models: {e}\n[TEST] Run training first: ./ai_nids.sh train")
-    sys.exit(1)
-
-attack_scenarios = [
-    {"name": "DDoS Attack",    "src_bytes": 12_000_000, "count": 510, "serror_rate": 0.95, "diff_srv_rate": 0.9, "num_failed_logins": 0, "wrong_fragment": 0, "rerror_rate": 0.0},
-    {"name": "Brute Force",    "src_bytes": 200,        "count": 80,  "serror_rate": 0.8,  "diff_srv_rate": 0.1, "num_failed_logins": 5, "wrong_fragment": 0, "rerror_rate": 0.0, "logged_in": 0},
-    {"name": "Port Scan",      "src_bytes": 0,          "count": 480, "serror_rate": 0.0,  "diff_srv_rate": 0.9, "num_failed_logins": 0, "wrong_fragment": 3, "rerror_rate": 0.9},
-    {"name": "Normal Traffic", "src_bytes": 1500,       "count": 10,  "serror_rate": 0.0,  "diff_srv_rate": 0.05,"num_failed_logins": 0, "wrong_fragment": 0, "rerror_rate": 0.0, "logged_in": 1},
-]
-
-print("\n[TEST] ─────────────────────────────────────────────")
-print("[TEST]  Scenario              Result       Confidence")
-print("[TEST] ─────────────────────────────────────────────")
-
-for s in attack_scenarios:
-    feat_names = list(scaler.feature_names_in_) if hasattr(scaler, "feature_names_in_") else [f"f{i}" for i in range(20)]
-    row = pd.DataFrame(np.zeros((1, len(feat_names))), columns=feat_names)
-    for col, val in s.items():
-        if col != "name" and col in row.columns:
-            row[col] = val
-    row_scaled = scaler.transform(row)
-    pred  = rf.predict(row_scaled)[0]
-    proba = rf.predict_proba(row_scaled)[0][pred]
-    label = "ATTACK" if pred == 1 else "NORMAL"
-    color = "\033[91m" if pred == 1 else "\033[92m"
-    print(f"[TEST]  {s['name']:20s}  {color}[{label}]\033[0m  {proba:.1%}")
-
-print("[TEST] ─────────────────────────────────────────────")
-print("[TEST] All tests passed!\n")
-TEST_SCRIPT
-    deactivate 2>/dev/null || true
+    section "Running Automated NIDS Tests"
+    local PYTHON_BIN="${VENV_DIR}/bin/python"
+    [[ -x "${PYTHON_BIN}" ]] || PYTHON_BIN="$(command -v python3)"
+    "${PYTHON_BIN}" -m pytest -q "${SCRIPT_DIR}/../tests"
 }
 
 cmd_update() {
