@@ -263,7 +263,7 @@ def follow_file(path: Path, parser: Any, bundle: ModelBundle, logger: logging.Lo
         with path.open("r", encoding="utf-8", errors="replace") as source:
             for header in source:
                 if header.startswith("#fields"):
-                    zeek_fields = header.rstrip("\\n").split("\\t")[1:]
+                    zeek_fields = header.rstrip("\n").split("\\t")[1:]
     while not STOP:
         try:
             with path.open("r", encoding="utf-8", errors="replace") as handle:
@@ -282,12 +282,12 @@ def follow_file(path: Path, parser: Any, bundle: ModelBundle, logger: logging.Lo
                     continue
                 position = handle.tell()
             if parser is iter_zeek_json and line.startswith("#fields"):
-                zeek_fields = line.rstrip("\\n").split("\\t")[1:]
+                zeek_fields = line.rstrip("\n").split("\\t")[1:]
                 continue
             try:
                 event = json.loads(line)
             except json.JSONDecodeError:
-                values = line.rstrip("\\n").split("\\t")
+                values = line.rstrip("\n").split("\\t")
                 if not zeek_fields or len(values) != len(zeek_fields):
                     continue
                 event = {key: (None if value == "-" else value) for key, value in zip(zeek_fields, values)}
