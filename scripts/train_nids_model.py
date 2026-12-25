@@ -36,6 +36,8 @@ def train(dataset: Path, model_dir: Path) -> dict:
     labels = frame["true_label"].astype(int)
     if not set(labels.unique()).issubset({0, 1}) or labels.nunique() != 2:
         raise ValueError("true_label must contain both classes: 0=benign and 1=malicious")
+    if int(labels.value_counts().min()) < 5:
+        raise ValueError("At least five labeled samples per class are required for a stratified evaluation split")
     if len(frame) < 20:
         raise ValueError("At least 20 labeled flow rows are required")
     features = frame[FEATURE_NAMES].replace([np.inf, -np.inf], np.nan).fillna(0)
