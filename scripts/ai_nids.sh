@@ -119,8 +119,8 @@ check_prerequisites() {
 
     # Python version check
     PY_VER=$(python3 -c 'import sys; print(sys.version_info.major*10+sys.version_info.minor)')
-    if [[ "$PY_VER" -lt 38 ]]; then
-        error "Python 3.8+ required. Found: $(python3 --version)"
+    if [[ "$PY_VER" -lt 310 ]]; then
+        error "Python 3.10+ required. Found: $(python3 --version)"
         exit 1
     fi
     log "Python version: $(python3 --version)"

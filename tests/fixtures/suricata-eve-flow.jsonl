@@ -1,0 +1,2 @@
+{"timestamp":"2026-01-01T00:00:00.000000+0000","event_type":"flow","src_ip":"10.10.0.5","src_port":51514,"dest_ip":"198.51.100.20","dest_port":443,"proto":"TCP","flow":{"pkts_toserver":8,"pkts_toclient":6,"bytes_toserver":1200,"bytes_toclient":800,"age":4.5}}
+{"timestamp":"2026-01-01T00:00:05.000000+0000","event_type":"flow","src_ip":"10.10.0.6","src_port":51515,"dest_ip":"203.0.113.53","dest_port":53,"proto":"UDP","flow":{"pkts_toserver":1,"pkts_toclient":1,"bytes_toserver":70,"bytes_toclient":120,"age":0.02}}

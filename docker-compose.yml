@@ -1,0 +1,111 @@
+name: ai-nids
+services:
+  kafka:
+    image: apache/kafka:3.8.1
+    hostname: kafka
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    ports: ["127.0.0.1:9092:9092"]
+    volumes: ["kafka_data:/var/lib/kafka/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms1g -Xmx1g
+    ports: ["127.0.0.1:9200:9200"]
+    volumes: ["es_data:/usr/share/elasticsearch/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200/_cluster/health >/dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      NIDS_API_HOST: 0.0.0.0
+      NIDS_API_PORT: 27000
+      NIDS_API_TOKENS: \${NIDS_API_TOKENS:?Set NIDS_API_TOKENS in .env}
+      NIDS_CORS_ORIGINS: \${NIDS_CORS_ORIGINS:-http://localhost:27000}
+      NIDS_LOG_DIR: /var/log/nids
+      NIDS_MODEL_DIR: /models
+      KAFKA_BROKER: kafka:9092
+      ES_HOST: elasticsearch
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+      NIDS_SURICATA_EVE: /sensor-logs/suricata/eve.json
+      NIDS_ZEEK_CONN_LOG: /sensor-logs/zeek/conn.log
+    ports: ["127.0.0.1:27000:27000"]
+    volumes:
+      - nids_logs:/var/log/nids
+      - ${NIDS_MODEL_PATH:-./models}:/models:ro
+      - ./sensor-logs/suricata:/sensor-logs/suricata:ro
+      - ./sensor-logs/zeek:/sensor-logs/zeek:ro
+    depends_on:
+      kafka: {condition: service_healthy}
+      elasticsearch: {condition: service_healthy}
+
+  suricata:
+    image: jasonish/suricata:7.0
+    profiles: ["sensors"]
+    network_mode: host
+    cap_add: [NET_ADMIN, NET_RAW, SYS_NICE]
+    volumes:
+      - ./sensor-logs/suricata:/var/log/suricata
+    command: ["-i", "\${NIDS_INTERFACE:-eth0}", "-l", "/var/log/suricata"]
+
+  zeek:
+    image: zeek/zeek:7.0
+    profiles: ["sensors"]
+    network_mode: host
+    cap_add: [NET_RAW, NET_ADMIN]
+    volumes:
+      - ./sensor-logs/zeek:/logs
+    working_dir: /logs
+    command: ["-e", "redef LogAscii::use_json = T;", "-i", "\${NIDS_INTERFACE:-eth0}"]
+
+  fluent-bit:
+    image: cr.fluentbit.io/fluent/fluent-bit:3.1
+    profiles: ["observability"]
+    depends_on: [elasticsearch]
+    volumes:
+      - ./observability/fluent-bit.conf:/fluent-bit/etc/fluent-bit.conf:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    profiles: ["observability"]
+    ports: ["127.0.0.1:9090:9090"]
+    volumes: ["./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+
+  grafana:
+    image: grafana/grafana:11.2.2
+    profiles: ["observability"]
+    ports: ["127.0.0.1:3000:3000"]
+    volumes: ["grafana_data:/var/lib/grafana"]
+
+volumes:
+  kafka_data:
+  es_data:
+  nids_logs:
+  grafana_data:

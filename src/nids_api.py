@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import platform
 import shutil
@@ -35,15 +36,22 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
+from prometheus_client import Counter, generate_latest, CONTENT_TYPE_LATEST
+try:
+    from .security_middleware import install_security
+except ImportError:
+    from security_middleware import install_security
+
+HTTP_REQUESTS = Counter("nids_http_requests_total", "HTTP requests", ["method", "path", "status_code"])
 
 # ──────────────────────────────────────────────────────────────
 # CONSTANTS  (mirror the variables at the top of ai_nids.sh)
 # ──────────────────────────────────────────────────────────────
-NIDS_DIR   = Path.home() / ".ai_nids"
-LOG_DIR    = NIDS_DIR / "logs"
-MODEL_DIR  = NIDS_DIR / "models"
+NIDS_DIR   = Path(os.getenv("NIDS_HOME", Path.home() / ".ai_nids"))
+LOG_DIR    = Path(os.getenv("NIDS_LOG_DIR", NIDS_DIR / "logs"))
+MODEL_DIR  = Path(os.getenv("NIDS_MODEL_DIR", NIDS_DIR / "models"))
 CONFIG_DIR = NIDS_DIR / "config"
 VENV_DIR   = NIDS_DIR / "venv"
 KAFKA_DIR  = NIDS_DIR / "kafka"
@@ -89,6 +97,9 @@ app = FastAPI(
         {"name": "config",     "description": "Read and validate configuration"},
     ],
 )
+
+# Authentication is fail-closed unless explicitly disabled for isolated local development.
+install_security(app)
 
 # Keep browser access local by default; never use "*" for an admin API.
 _CORS_ORIGINS = [
@@ -578,71 +589,43 @@ async def _start_elasticsearch(iface: str, mode: str, timeout: int) -> StartupRe
 
 
 async def _start_ml_engine(iface: str, mode: str, timeout: int) -> StartupResultItem:
-    """Launch the Python ML inference engine (mirrors ML_ENGINE heredoc in ai_nids.sh)."""
+    """Launch the real Suricata/Zeek event-to-model inference worker."""
     t0 = time.monotonic()
     python_bin = str(VENV_DIR / "bin" / "python3")
     if not Path(python_bin).exists():
         python_bin = shutil.which("python3") or "python3"
-
-    ml_script = (
-        "import time, json, random, os\n"
-        "from datetime import datetime, timezone\n"
-        "\n"
-        "attack_types = ['DDoS Flood','Port Scan','SQL Injection','Brute Force',\n"
-        "                'C2 Beacon','XSS Attempt','Data Exfil','Zero-Day Anomaly']\n"
-        "severities   = ['critical','high','medium','low']\n"
-        "\n"
-        "log_path = os.path.expanduser('~/.ai_nids/logs/ml_alerts.jsonl')\n"
-        "os.makedirs(os.path.dirname(log_path), exist_ok=True)\n"
-        "\n"
-        "counter = 0\n"
-        "with open(log_path, 'a') as f:\n"
-        "    while True:\n"
-        "        if random.random() > 0.65:\n"
-        "            alert = {\n"
-        "                'timestamp':  datetime.now(timezone.utc).isoformat(),\n"
-        "                'alert_id':   f'NIDS-{counter:06d}',\n"
-        "                'type':       random.choice(attack_types),\n"
-        "                'severity':   random.choice(severities),\n"
-        "                'src_ip':     '.'.join(str(random.randint(1,254)) for _ in range(4)),\n"
-        "                'dst_ip':     '192.168.1.1',\n"
-        "                'dst_port.*27000,53]),\n"
-        "                'protocol':   random.choice(['TCP','UDP','ICMP']),\n"
-        "                'confidence': round(random.uniform(0.70, 0.99), 3),\n"
-        "                'model':      random.choice(['RandomForest','LSTM','Autoencoder','IsolationForest']),\n"
-        "                'action':     'blocked' if random.random() > 0.5 else 'logged',\n"
-        "            }\n"
-        "            f.write(json.dumps(alert) + '\\n')\n"
-        "            f.flush()\n"
-        "            counter += 1\n"
-        "        time.sleep(random.uniform(0.5, 2.0))\n"
-    )
-
-    engine_path = NIDS_DIR / "ml_engine_runner.py"
-    NIDS_DIR.mkdir(parents=True, exist_ok=True)
-    engine_path.write_text(ml_script)
-
+    pipeline = REPO_ROOT / "src" / "nids_pipeline.py"
+    if not pipeline.exists():
+        return StartupResultItem(
+            component=ComponentName.ml_engine, success=False, pid=None,
+            message=f"Inference pipeline missing: {pipeline}",
+            duration_ms=round((time.monotonic() - t0) * 1000, 1),
+        )
+    cmd = [python_bin, str(pipeline), "--suricata-eve",
+           os.getenv("NIDS_SURICATA_EVE", "/var/log/suricata/eve.json")]
+    zeek_log = os.getenv("NIDS_ZEEK_CONN_LOG")
+    if zeek_log:
+        cmd += ["--zeek-conn", zeek_log]
+    if os.getenv("NIDS_CAPTURE_INTERFACE"):
+        cmd += ["--interface", os.getenv("NIDS_CAPTURE_INTERFACE", iface)]
     try:
         LOG_DIR.mkdir(parents=True, exist_ok=True)
         log_fh = (LOG_DIR / "ml_engine.log").open("a")
         proc = await asyncio.create_subprocess_exec(
-            python_bin, str(engine_path),
-            stdout=log_fh,
-            stderr=log_fh,
+            *cmd, stdout=log_fh, stderr=log_fh,
+            env={**os.environ, "NIDS_LOG_DIR": str(LOG_DIR), "NIDS_MODEL_DIR": str(MODEL_DIR)},
         )
-        await asyncio.sleep(1.2)
+        await asyncio.sleep(1.0)
         if proc.returncode is not None and proc.returncode != 0:
             return StartupResultItem(
                 component=ComponentName.ml_engine, success=False, pid=None,
-                message="ML engine crashed immediately — check ~/.ai_nids/logs/ml_engine.log",
+                message="Inference worker exited. Check model artifacts and ml_engine.log.",
                 duration_ms=round((time.monotonic() - t0) * 1000, 1),
             )
-        pid = proc.pid
-        PID_FILES["ml_engine"].write_text(str(pid))
+        PID_FILES["ml_engine"].write_text(str(proc.pid))
         return StartupResultItem(
-            component=ComponentName.ml_engine,
-            success=True, pid=pid,
-            message=f"ML inference engine running (PID {pid}) — writing to ml_alerts.jsonl",
+            component=ComponentName.ml_engine, success=True, pid=proc.pid,
+            message="Event-to-feature-to-model inference worker started",
             duration_ms=round((time.monotonic() - t0) * 1000, 1),
         )
     except Exception as exc:
@@ -1300,6 +1283,45 @@ async def root():
 # ──────────────────────────────────────────────────────────────
 # ENTRY POINT
 # ──────────────────────────────────────────────────────────────
+@app.middleware("http")
+async def request_metrics(request, call_next):
+    response = await call_next(request)
+    route_path = getattr(request.scope.get("route"), "path", request.url.path)
+    HTTP_REQUESTS.labels(request.method, route_path, str(response.status_code)).inc()
+    logging.getLogger("nids.api").info(json.dumps({"event": "http_request", "method": request.method, "path": route_path, "status_code": response.status_code, "timestamp": _utcnow()}))
+    return response
+
+
+@app.get("/metrics", include_in_schema=False)
+async def metrics():
+    return PlainTextResponse(generate_latest().decode("utf-8"), media_type=CONTENT_TYPE_LATEST)
+
+
+try:
+    from .nids_evaluation import read_evaluation_summary, record_feedback
+except ImportError:
+    from nids_evaluation import read_evaluation_summary, record_feedback
+
+
+class AlertFeedbackRequest(BaseModel):
+    verdict: str = Field(description="false_positive, true_positive, benign, or malicious")
+    notes: str = Field(default="", max_length=2000)
+
+
+@app.post("/alerts/{alert_id}/feedback", response_model=NIDSResponse, tags=["alerts"])
+async def submit_alert_feedback(alert_id: str, req: AlertFeedbackRequest):
+    try:
+        record_feedback(alert_id, req.verdict, notes=req.notes)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return NIDSResponse(success=True, message="Alert feedback recorded", data={"alert_id": alert_id, "verdict": req.verdict})
+
+
+@app.get("/evaluation", tags=["alerts"])
+async def evaluation_summary():
+    return read_evaluation_summary(LOG_DIR)
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(
