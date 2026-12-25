@@ -51,11 +51,14 @@ services:
       NIDS_MODEL_DIR: /models
       KAFKA_BROKER: kafka:9092
       ES_HOST: elasticsearch
+      NIDS_SURICATA_EVE: /sensor-logs/suricata/eve.json
+      NIDS_ZEEK_CONN_LOG: /sensor-logs/zeek/current/conn.log
     ports: ["127.0.0.1:27000:27000"]
     volumes:
       - nids_logs:/var/log/nids
       - ./models:/models:ro
-      - ./data:/data:ro
+      - ./sensor-logs/suricata:/sensor-logs/suricata:ro
+      - ./sensor-logs/zeek:/sensor-logs/zeek:ro
     depends_on:
       kafka: {condition: service_healthy}
       elasticsearch: {condition: service_healthy}
@@ -66,7 +69,6 @@ services:
     network_mode: host
     cap_add: [NET_ADMIN, NET_RAW, SYS_NICE]
     volumes:
-      - ./config/suricata:/etc/suricata:ro
       - ./sensor-logs/suricata:/var/log/suricata
     command: ["-i", "\${NIDS_INTERFACE:-eth0}", "-l", "/var/log/suricata"]
 
@@ -77,7 +79,8 @@ services:
     cap_add: [NET_RAW, NET_ADMIN]
     volumes:
       - ./sensor-logs/zeek:/logs
-    command: ["-i", "\${NIDS_INTERFACE:-eth0}"]
+    working_dir: /logs
+    command: ["-e", "redef LogAscii::use_json = T;", "-i", "\${NIDS_INTERFACE:-eth0}"]
 
   fluent-bit:
     image: cr.fluentbit.io/fluent/fluent-bit:3.1
