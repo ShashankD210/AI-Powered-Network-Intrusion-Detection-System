@@ -60,6 +60,27 @@ def evaluate_csv(dataset: Path, model_dir: Path = DEFAULT_MODEL_DIR) -> dict[str
     return result
 
 
+def read_evaluation_summary(log_dir: Path = DEFAULT_LOG_DIR) -> dict[str, Any]:
+    metrics_path = log_dir / "evaluation.jsonl"
+    feedback_path = log_dir / "alert_feedback.jsonl"
+    latest = None
+    if metrics_path.exists():
+        for line in metrics_path.read_text(encoding="utf-8").splitlines():
+            try:
+                latest = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+    feedback: dict[str, int] = {}
+    if feedback_path.exists():
+        for line in feedback_path.read_text(encoding="utf-8").splitlines():
+            try:
+                verdict = json.loads(line).get("verdict", "unknown")
+                feedback[verdict] = feedback.get(verdict, 0) + 1
+            except json.JSONDecodeError:
+                continue
+    return {"latest_metrics": latest, "feedback_counts": feedback}
+
+
 def record_feedback(alert_id: str, verdict: str, path: Path = DEFAULT_LOG_DIR / "alert_feedback.jsonl", notes: str = "") -> None:
     if verdict not in {"false_positive", "true_positive", "benign", "malicious"}:
         raise ValueError("verdict must be false_positive, true_positive, benign, or malicious")
