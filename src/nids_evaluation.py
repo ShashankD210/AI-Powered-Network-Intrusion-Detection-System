@@ -1,7 +1,7 @@
 """Offline model evaluation and append-only false-positive feedback tracking.
 
 Input CSV columns: the model's feature columns, plus true_label (0/1).
-Optional predicted_label can be supplied for reviewed alerts. Metrics are
+Metrics are
 computed against labels; do not report synthetic-data scores as production KPIs.
 """
 from __future__ import annotations
