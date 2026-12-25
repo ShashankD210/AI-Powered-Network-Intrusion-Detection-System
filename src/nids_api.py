@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import platform
 import shutil
@@ -38,7 +39,10 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from prometheus_client import Counter, generate_latest, CONTENT_TYPE_LATEST
-from security_middleware import install_security
+try:
+    from .security_middleware import install_security
+except ImportError:
+    from security_middleware import install_security
 
 HTTP_REQUESTS = Counter("nids_http_requests_total", "HTTP requests", ["method", "path", "status_code"])
 
@@ -1294,6 +1298,7 @@ if __name__ == "__main__":
 async def request_metrics(request, call_next):
     response = await call_next(request)
     HTTP_REQUESTS.labels(request.method, request.url.path, str(response.status_code)).inc()
+    logging.getLogger("nids.api").info(json.dumps({"event": "http_request", "method": request.method, "path": request.url.path, "status_code": response.status_code, "timestamp": _utcnow()}))
     return response
 
 
