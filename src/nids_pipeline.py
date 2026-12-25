@@ -43,6 +43,7 @@ ML_ALERTS = Counter("nids_ml_alerts_total", "Model-positive network alerts emitt
 SIGNATURE_ALERTS = Counter("nids_signature_alerts_total", "Suricata signature alerts emitted", ["severity"])
 INFERENCE_ERRORS = Counter("nids_inference_errors_total", "Errors during feature extraction or inference")
 INFERENCE_CONFIDENCE = Histogram("nids_inference_confidence", "Confidence of model-positive detections", buckets=(0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99, 1.0))
+INFERENCE_LATENCY = Histogram("nids_inference_seconds", "Feature-to-model inference latency", ["source"], buckets=(0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0))
 
 
 class OutputSinks:
@@ -252,7 +253,7 @@ def infer_event(event: dict[str, Any], bundle: ModelBundle, logger: logging.Logg
     append_jsonl(LOG_DIR / "features.jsonl", normalized)
     if SINKS:
         SINKS.publish("nids.features", normalized, "nids-features")
-    label, confidence = bundle.predict(normalized["features"])
+    inference_started = time.perf_counter()\n    try:\n        label, confidence = bundle.predict(normalized["features"])\n    finally:\n        INFERENCE_LATENCY.labels(source).observe(time.perf_counter() - inference_started)
     if label != 1:
         return None
     alert = {
