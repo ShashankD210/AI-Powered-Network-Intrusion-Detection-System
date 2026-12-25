@@ -46,7 +46,9 @@ try:
 except ImportError:
     from security_middleware import install_security
 
-HTTP_REQUESTS = Counter("nids_http_requests_total", "HTTP requests", ["method", "path", "status_code"])\nHTTP_REQUEST_DURATION = Histogram("nids_http_request_duration_seconds", "API request duration", ["method", "path"])\nALERT_FEEDBACK_TOTAL = Counter("nids_alert_feedback_total", "Analyst alert feedback submitted", ["verdict"])
+HTTP_REQUESTS = Counter("nids_http_requests_total", "HTTP requests", ["method", "path", "status_code"])
+HTTP_REQUEST_DURATION = Histogram("nids_http_request_duration_seconds", "API request duration", ["method", "path"])
+ALERT_FEEDBACK_TOTAL = Counter("nids_alert_feedback_total", "Analyst alert feedback submitted", ["verdict"])
 
 # ──────────────────────────────────────────────────────────────
 # CONSTANTS  (mirror the variables at the top of ai_nids.sh)
@@ -1289,7 +1291,8 @@ async def root():
 async def request_metrics(request, call_next):
     response = await call_next(request)
     route_path = getattr(request.scope.get("route"), "path", request.url.path)
-    HTTP_REQUESTS.labels(request.method, route_path, str(response.status_code)).inc()\n    HTTP_REQUEST_DURATION.labels(request.method, route_path).observe(time.perf_counter() - started)
+    HTTP_REQUESTS.labels(request.method, route_path, str(response.status_code)).inc()
+    HTTP_REQUEST_DURATION.labels(request.method, route_path).observe(time.perf_counter() - started)
     logging.getLogger("nids.api").info(json.dumps({"event": "http_request", "method": request.method, "path": route_path, "status_code": response.status_code, "timestamp": _utcnow()}))
     return response
 
@@ -1316,7 +1319,8 @@ async def submit_alert_feedback(alert_id: str, req: AlertFeedbackRequest):
         record_feedback(alert_id, req.verdict, notes=req.notes)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
-    ALERT_FEEDBACK_TOTAL.labels(req.verdict).inc()\n    return NIDSResponse(success=True, message="Alert feedback recorded", data={"alert_id": alert_id, "verdict": req.verdict})
+    ALERT_FEEDBACK_TOTAL.labels(req.verdict).inc()
+    return NIDSResponse(success=True, message="Alert feedback recorded", data={"alert_id": alert_id, "verdict": req.verdict})
 
 
 @app.get("/evaluation", tags=["alerts"])
