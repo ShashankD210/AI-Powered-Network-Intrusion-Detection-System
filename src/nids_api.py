@@ -1291,6 +1291,12 @@ async def root():
 async def request_metrics(request, call_next):
     response = await call_next(request)
     route_path = getattr(request.scope.get("route"), "path", request.url.path)
+    if route_path.startswith("/alerts/") and route_path.endswith("/feedback"):
+        route_path = "/alerts/{alert_id}/feedback"
+    elif route_path.startswith("/status/"):
+        route_path = "/status/{component}"
+    elif route_path.startswith("/stop/"):
+        route_path = "/stop/{component}"
     HTTP_REQUESTS.labels(request.method, route_path, str(response.status_code)).inc()
     HTTP_REQUEST_DURATION.labels(request.method, route_path).observe(time.perf_counter() - started)
     logging.getLogger("nids.api").info(json.dumps({"event": "http_request", "method": request.method, "path": route_path, "status_code": response.status_code, "timestamp": _utcnow()}))
