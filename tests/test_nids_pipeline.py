@@ -20,7 +20,10 @@ def test_suricata_eve_flow_maps_to_features():
     assert features["protocol_type"] == 1
     assert features["src_bytes"] == 1200
     assert features["dst_bytes"] == 800
-    assert features["count"] == 14\n    assert features["src_packets"] == 8\n    assert features["dst_packets"] == 6\n    assert features["dst_port"] == 443
+    assert features["count"] == 14
+    assert features["src_packets"] == 8
+    assert features["dst_packets"] == 6
+    assert features["dst_port"] == 443
 
 
 def test_zeek_conn_event_maps_to_features():
@@ -34,7 +37,9 @@ def test_zeek_conn_event_maps_to_features():
     assert normalized["src_ip"] == "10.0.0.5"
     assert normalized["dst_port"] == 22
     assert normalized["features"]["serror_rate"] == 1.0
-    assert normalized["features"]["src_bytes"] == 90\n    assert normalized["features"]["dst_port"] == 22\n    assert normalized["features"]["serror_rate"] == 1.0
+    assert normalized["features"]["src_bytes"] == 90
+    assert normalized["features"]["dst_port"] == 22
+    assert normalized["features"]["serror_rate"] == 1.0
 
 
 def test_invalid_numeric_values_are_safe():
