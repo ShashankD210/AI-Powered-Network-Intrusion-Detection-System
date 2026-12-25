@@ -54,7 +54,7 @@ services:
       ELASTICSEARCH_URL: http://elasticsearch:9200
       KAFKA_BROKER: kafka:9092
       NIDS_SURICATA_EVE: /sensor-logs/suricata/eve.json
-      NIDS_ZEEK_CONN_LOG: /sensor-logs/zeek/current/conn.log
+      NIDS_ZEEK_CONN_LOG: /sensor-logs/zeek/conn.log
     ports: ["127.0.0.1:27000:27000"]
     volumes:
       - nids_logs:/var/log/nids
