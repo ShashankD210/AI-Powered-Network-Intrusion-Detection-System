@@ -279,7 +279,7 @@ def _is_sensitive_env_key(key: str) -> bool:
     normalized = key.upper()
     return any(
         marker in normalized
-        for marker in ("PASSWORD", "PASSWD", "SECRET", "TOKEN", "API_KEY", "PRIVATE_KEY", "CREDENTIAL")
+        for marker in ("PASSWORD", "PASSWD", "SECRET", "TOKEN", "API_KEY", "ACCESS_KEY", "PRIVATE_KEY", "CREDENTIAL", "AUTH")
     )
 
 
