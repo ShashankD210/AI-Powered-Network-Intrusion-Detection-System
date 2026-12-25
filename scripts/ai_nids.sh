@@ -442,112 +442,22 @@ ENV_CFG
 # TRAIN
 # ──────────────────────────────────────────────
 cmd_train() {
-    section "Training AI Detection Models"
-    # shellcheck source=/dev/null
-    source "${VENV_DIR}/bin/activate" 2>/dev/null || { error "Run '$0 install' first"; exit 1; }
-
-    python3 << 'PYTHON_TRAIN'
-import sys, os, warnings
-warnings.filterwarnings('ignore')
-
-import numpy as np
-import pandas as pd
-from sklearn.ensemble import RandomForestClassifier, IsolationForest
-from sklearn.preprocessing import StandardScaler, LabelEncoder
-from sklearn.model_selection import train_test_split
-from sklearn.metrics import classification_report, roc_auc_score
-import joblib
-
-print("\n[TRAIN] Generating synthetic NSL-KDD style training data...")
-np.random.seed(42)
-N = 50000
-
-# Simulate network flow features
-data = {
-    'duration':          np.random.exponential(2, N),
-    'src_bytes':         np.random.lognormal(6, 2, N).astype(int),
-    'dst_bytes':         np.random.lognormal(5, 2, N).astype(int),
-    'land':              np.random.randint(0, 2, N),
-    'wrong_fragment':    np.random.randint(0, 4, N),
-    'urgent':            np.random.randint(0, 3, N),
-    'hot':               np.random.randint(0, 30, N),
-    'num_failed_logins': np.random.randint(0, 6, N),
-    'logged_in':         np.random.randint(0, 2, N),
-    'num_compromised':   np.random.randint(0, 10, N),
-    'num_root':          np.random.randint(0, 10, N),
-    'num_file_creations':np.random.randint(0, 5, N),
-    'num_shells':        np.random.randint(0, 3, N),
-    'num_access_files':  np.random.randint(0, 10, N),
-    'count':             np.random.randint(1, 512, N),
-    'srv_count':         np.random.randint(1, 512, N),
-    'serror_rate':       np.random.beta(1, 5, N),
-    'rerror_rate':       np.random.beta(1, 10, N),
-    'same_srv_rate':     np.random.beta(5, 1, N),
-    'diff_srv_rate':     np.random.beta(1, 5, N),
-}
-df = pd.DataFrame(data)
-
-# Inject attack signatures with strong, clearly separable signals
-attack_idx = np.random.choice(N, int(N*0.3), replace=False)
-n = len(attack_idx)
-ddos_idx   = attack_idx[:int(n*0.34)]
-brute_idx  = attack_idx[int(n*0.34):int(n*0.67)]
-scan_idx   = attack_idx[int(n*0.67):]
-# DDoS: massive src_bytes + high count + high serror_rate
-df.loc[ddos_idx,  'src_bytes']    = np.random.randint(5_000_000, 20_000_000, len(ddos_idx))
-df.loc[ddos_idx,  'count']        = np.random.randint(450, 512, len(ddos_idx))
-df.loc[ddos_idx,  'serror_rate']  = np.random.uniform(0.85, 1.0, len(ddos_idx))
-df.loc[ddos_idx,  'diff_srv_rate']= np.random.uniform(0.7, 1.0, len(ddos_idx))
-# Brute force: max failed logins + logged_in=0 + low src_bytes
-df.loc[brute_idx, 'num_failed_logins'] = 5
-df.loc[brute_idx, 'logged_in']    = 0
-df.loc[brute_idx, 'serror_rate']  = np.random.uniform(0.6, 0.95, len(brute_idx))
-df.loc[brute_idx, 'src_bytes']    = np.random.randint(100, 500, len(brute_idx))
-# Port scan: wrong_fragment + near-zero bytes + high rerror_rate
-df.loc[scan_idx,  'wrong_fragment']= 3
-df.loc[scan_idx,  'src_bytes']    = 0
-df.loc[scan_idx,  'dst_bytes']    = 0
-df.loc[scan_idx,  'rerror_rate']  = np.random.uniform(0.7, 1.0, len(scan_idx))
-df.loc[scan_idx,  'count']        = np.random.randint(400, 512, len(scan_idx))
-
-labels = np.zeros(N, dtype=int)
-labels[attack_idx] = 1
-df['label'] = labels
-
-X = df.drop('label', axis=1)
-y = df['label']
-
-X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)
-
-scaler = StandardScaler()
-X_train_s = scaler.fit_transform(X_train)
-X_test_s  = scaler.transform(X_test)
-
-print("[TRAIN] Training Random Forest classifier...")
-rf = RandomForestClassifier(n_estimators=200, max_depth=18, n_jobs=-1,
-                             class_weight='balanced', random_state=42)
-rf.fit(X_train_s, y_train)
-rf_preds = rf.predict(X_test_s)
-print("[TRAIN] Random Forest Results:")
-print(classification_report(y_test, rf_preds, target_names=['Normal','Attack']))
-
-print("[TRAIN] Training Isolation Forest (anomaly detection)...")
-iso = IsolationForest(n_estimators=200, contamination=0.1, random_state=42, n_jobs=-1)
-iso.fit(X_train_s[y_train==0])
-
-model_dir = os.path.expanduser("~/.ai_nids/models")
-os.makedirs(model_dir, exist_ok=True)
-
-joblib.dump(rf,     os.path.join(model_dir, "rf_model.pkl"))
-joblib.dump(scaler, os.path.join(model_dir, "scaler.pkl"))
-joblib.dump(iso,    os.path.join(model_dir, "isolation_forest.pkl"))
-
-print(f"\n[TRAIN] Models saved to {model_dir}")
-print("[TRAIN] All models trained successfully!")
-PYTHON_TRAIN
-
-    deactivate 2>/dev/null || true
-    log "Training complete. Models saved to ${MODEL_DIR}/"
+    section "Training from Labeled Network Flow Data"
+    local DATASET="${NIDS_TRAINING_DATASET:-}"
+    if [[ -z "${DATASET}" ]]; then
+        error "No dataset provided. Use: $0 train --dataset /path/to/labeled-flows.csv"
+        error "CSV must contain the 20 model feature columns and true_label (0=benign, 1=malicious)."
+        return 2
+    fi
+    if [[ ! -f "${DATASET}" ]]; then
+        error "Training dataset not found: ${DATASET}"
+        return 2
+    fi
+    local PYTHON_BIN="${VENV_DIR}/bin/python"
+    [[ -x "${PYTHON_BIN}" ]] || PYTHON_BIN="$(command -v python3)"
+    "${PYTHON_BIN}" "${SCRIPT_DIR}/train_nids_model.py" \
+        --dataset "${DATASET}" --model-dir "${MODEL_DIR}" || return $?
+    log "Trained model artifacts saved to ${MODEL_DIR}/"
 }
 
 # ──────────────────────────────────────────────
@@ -849,7 +759,7 @@ shift || true
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -i|--interface) export NIDS_INTERFACE="$2"; shift 2 ;;
-        -m|--mode)      export NIDS_MODE="$2";      shift 2 ;;
+        -m|--mode)      export NIDS_MODE="$2";      shift 2 ;;\n        --dataset)      export NIDS_TRAINING_DATASET="$2"; shift 2 ;;
         -v|--verbose)   set -x; shift ;;
         -h|--help)      usage ;;
         *) shift ;;
