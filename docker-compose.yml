@@ -46,8 +46,8 @@ services:
     environment:
       NIDS_API_HOST: 0.0.0.0
       NIDS_API_PORT: 27000
-      NIDS_API_TOKENS: \${NIDS_API_TOKENS:?Set NIDS_API_TOKENS in .env}
-      NIDS_CORS_ORIGINS: \${NIDS_CORS_ORIGINS:-http://localhost:27000}
+      NIDS_API_TOKENS: ${NIDS_API_TOKENS:?Set NIDS_API_TOKENS in .env}
+      NIDS_CORS_ORIGINS: ${NIDS_CORS_ORIGINS:-http://localhost:27000}
       NIDS_LOG_DIR: /var/log/nids
       NIDS_MODEL_DIR: /models
       KAFKA_BROKER: kafka:9092
@@ -72,7 +72,7 @@ services:
     cap_add: [NET_ADMIN, NET_RAW, SYS_NICE]
     volumes:
       - ./sensor-logs/suricata:/var/log/suricata
-    command: ["-i", "\${NIDS_INTERFACE:-eth0}", "-l", "/var/log/suricata"]
+    command: ["-i", "${NIDS_INTERFACE:-eth0}", "-l", "/var/log/suricata"]
 
   zeek:
     image: zeek/zeek:7.0
@@ -82,7 +82,7 @@ services:
     volumes:
       - ./sensor-logs/zeek:/logs
     working_dir: /logs
-    command: ["-e", "redef LogAscii::use_json = T;", "-i", "\${NIDS_INTERFACE:-eth0}"]
+    command: ["-e", "redef LogAscii::use_json = T;", "-i", "${NIDS_INTERFACE:-eth0}"]
 
   fluent-bit:
     image: cr.fluentbit.io/fluent/fluent-bit:3.1

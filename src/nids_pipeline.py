@@ -13,6 +13,7 @@ import os
 import signal
 import socket
 import sys
+import threading
 import time
 import uuid
 from collections import defaultdict
@@ -256,7 +257,17 @@ def follow_file(path: Path, parser: Any, bundle: ModelBundle, logger: logging.Lo
             except Exception as exc:
                 log_event(logger, logging.ERROR, "inference_error", error=str(exc))
     except FileNotFoundError:
-        pass
+        while not STOP and not path.exists():
+            time.sleep(1)
+        if STOP:
+            return
+        for event in parser(path):
+            if STOP:
+                return
+            try:
+                infer_event(event, bundle, logger)
+            except Exception as exc:
+                log_event(logger, logging.ERROR, "inference_error", error=str(exc))
 
     zeek_fields: list[str] = []
     if parser is iter_zeek_json and path.exists():
@@ -358,8 +369,21 @@ def main() -> int:
         paths = [p for p in (args.suricata_eve, args.zeek_conn) if p]
         if not paths:
             paths = [args.suricata_eve]
-        for path in paths:
-            follow_file(path, iter_zeek_json if path == args.zeek_conn else iter_suricata, bundle, logger)
+        readers = [
+            threading.Thread(
+                target=follow_file,
+                args=(path, iter_zeek_json if path == args.zeek_conn else iter_suricata, bundle, logger),
+                daemon=True,
+                name=f"reader-{path.name}",
+            )
+            for path in paths
+        ]
+        for reader in readers:
+            reader.start()
+        while not STOP and any(reader.is_alive() for reader in readers):
+            time.sleep(0.5)
+        for reader in readers:
+            reader.join(timeout=2)
     return 0
 
 

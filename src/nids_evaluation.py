@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -17,8 +18,8 @@ import joblib
 import numpy as np
 from sklearn.metrics import accuracy_score, confusion_matrix, precision_recall_fscore_support, roc_auc_score
 
-DEFAULT_MODEL_DIR = Path.home() / ".ai_nids/models"
-DEFAULT_LOG_DIR = Path.home() / ".ai_nids/logs"
+DEFAULT_MODEL_DIR = Path(os.getenv("NIDS_MODEL_DIR", Path.home() / ".ai_nids/models"))
+DEFAULT_LOG_DIR = Path(os.getenv("NIDS_LOG_DIR", Path.home() / ".ai_nids/logs"))
 
 
 def evaluate_csv(dataset: Path, model_dir: Path = DEFAULT_MODEL_DIR) -> dict[str, Any]:
