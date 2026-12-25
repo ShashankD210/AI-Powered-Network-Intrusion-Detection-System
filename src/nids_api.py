@@ -49,9 +49,9 @@ HTTP_REQUESTS = Counter("nids_http_requests_total", "HTTP requests", ["method", 
 # ──────────────────────────────────────────────────────────────
 # CONSTANTS  (mirror the variables at the top of ai_nids.sh)
 # ──────────────────────────────────────────────────────────────
-NIDS_DIR   = Path.home() / ".ai_nids"
-LOG_DIR    = NIDS_DIR / "logs"
-MODEL_DIR  = NIDS_DIR / "models"
+NIDS_DIR   = Path(os.getenv("NIDS_HOME", Path.home() / ".ai_nids"))
+LOG_DIR    = Path(os.getenv("NIDS_LOG_DIR", NIDS_DIR / "logs"))
+MODEL_DIR  = Path(os.getenv("NIDS_MODEL_DIR", NIDS_DIR / "models"))
 CONFIG_DIR = NIDS_DIR / "config"
 VENV_DIR   = NIDS_DIR / "venv"
 KAFKA_DIR  = NIDS_DIR / "kafka"
