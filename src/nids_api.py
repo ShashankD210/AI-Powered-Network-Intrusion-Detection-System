@@ -10,7 +10,7 @@ can drive the NIDS stack without shelling out.
 
 Run:
     pip install fastapi "uvicorn[standard]" pydantic
-    uvicorn nids_api:app --host 0.0.0.0 --port 27000 --reload
+    uvicorn nids_api:app --host 127.0.0.1 --port 27000 --reload
 
 Swagger UI:  http://localhost:27000/docs
 ReDoc:       http://localhost:27000/redoc
