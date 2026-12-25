@@ -95,11 +95,11 @@ try:
         reader = csv.DictReader(f)
         fields = set(reader.fieldnames or [])
         required = {
-            "duration", "protocol_type", "service", "flag", "src_bytes", "dst_bytes",
-            "land", "wrong_fragment", "urgent", "hot", "num_failed_logins",
-            "logged_in", "num_compromised", "root_shell", "su_attempted",
-            "num_root", "num_file_creations", "num_shells", "num_access_files",
-            "is_host_login", "is_guest_login", "true_label"
+            "duration", "protocol_type", "src_bytes", "dst_bytes", "src_packets",
+            "dst_packets", "src_port", "dst_port", "count", "srv_count",
+            "serror_rate", "rerror_rate", "same_srv_rate", "diff_srv_rate",
+            "tcp_syn", "tcp_ack", "tcp_rst", "tcp_fin", "service_http",
+            "service_dns", "true_label"
         }
         missing = sorted(required - fields)
         if missing:
