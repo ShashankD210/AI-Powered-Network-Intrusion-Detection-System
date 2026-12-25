@@ -27,12 +27,12 @@ from prometheus_client import Counter, Histogram, start_http_server
 
 LOG_DIR = Path(os.getenv("NIDS_LOG_DIR", Path.home() / ".ai_nids/logs"))
 MODEL_DIR = Path(os.getenv("NIDS_MODEL_DIR", Path.home() / ".ai_nids/models"))
+MODEL_SCHEMA_VERSION = "flow-v1"
 FEATURE_NAMES = [
-    "duration", "src_bytes", "dst_bytes", "land",
-    "wrong_fragment", "urgent", "hot", "num_failed_logins", "logged_in",
-    "num_compromised", "num_root", "num_file_creations", "num_shells",
-    "num_access_files", "count", "srv_count", "serror_rate", "rerror_rate",
-    "same_srv_rate", "diff_srv_rate",
+    "duration", "protocol_type", "src_bytes", "dst_bytes", "src_packets",
+    "dst_packets", "src_port", "dst_port", "count", "srv_count",
+    "serror_rate", "rerror_rate", "same_srv_rate", "diff_srv_rate",
+    "tcp_syn", "tcp_ack", "tcp_rst", "tcp_fin", "service_http", "service_dns",
 ]
 PROTOCOLS = {"tcp": 1, "udp": 2, "icmp": 3, "icmpv6": 3}
 STOP = False
@@ -110,39 +110,55 @@ def _number(value: Any, default: float = 0.0) -> float:
 
 
 def event_to_features(event: dict[str, Any]) -> dict[str, float]:
-    """Normalize Suricata EVE or Zeek conn events into stable model features."""
+    """Map Suricata EVE, Zeek conn.log, or packet-flow records to flow-v1."""
     record = event.get("flow", {}) if isinstance(event.get("flow"), dict) else {}
     src = event.get("src_ip") or event.get("id.orig_h") or event.get("orig_h") or "0.0.0.0"
     dst = event.get("dest_ip") or event.get("dst_ip") or event.get("id.resp_h") or event.get("resp_h") or "0.0.0.0"
     proto = str(event.get("proto") or event.get("protocol") or "").lower()
+    src_port = _number(event.get("src_port", event.get("id.orig_p", event.get("orig_p", 0))))
+    dst_port = _number(event.get("dest_port", event.get("id.resp_p", event.get("resp_p", 0))))
     duration = _number(record.get("age", event.get("duration", event.get("duration_sec", 0))))
     src_bytes = _number(record.get("bytes_toserver", event.get("orig_bytes", event.get("src_bytes", 0))))
     dst_bytes = _number(record.get("bytes_toclient", event.get("resp_bytes", event.get("dst_bytes", 0))))
-    packets = _number(record.get("pkts_toserver", event.get("orig_pkts", 0))) + _number(record.get("pkts_toclient", event.get("resp_pkts", 0)))
+    src_packets = _number(record.get("pkts_toserver", event.get("orig_pkts", event.get("src_packets", 0))))
+    dst_packets = _number(record.get("pkts_toclient", event.get("resp_pkts", event.get("dst_packets", 0))))
+    packets = src_packets + dst_packets
     state = str(event.get("conn_state") or event.get("state") or "").upper()
     service = str(event.get("app_proto") or event.get("service") or "").lower()
+    failed = state in {"S0", "REJ", "RSTO", "RSTR", "SHR"}
+    rejected = state in {"REJ", "RSTO", "RSTR"}
+    tcp = event.get("tcp", {}) if isinstance(event.get("tcp"), dict) else {}
+    raw_flags = tcp.get("tcp_flags", event.get("tcp_flags", event.get("history", "")))
+    flags_text = str(raw_flags).lower()
+    try:
+        flags_number = int(str(raw_flags), 0)
+    except (TypeError, ValueError):
+        flags_number = 0
+    def has_flag(name: str, mask: int, letter: str) -> float:
+        return float(bool(flags_number & mask) or letter in flags_text)
+    http = service in {"http", "https", "http2"} or int(dst_port) in {80, 8080, 8000}
+    dns = service == "dns" or int(dst_port) == 53
     return {
         "duration": duration,
         "protocol_type": float(PROTOCOLS.get(proto, 0)),
         "src_bytes": src_bytes,
         "dst_bytes": dst_bytes,
-        "land": float(src == dst),
-        "wrong_fragment": _number(event.get("wrong_fragment", 0)),
-        "urgent": _number(event.get("urgent", 0)),
-        "hot": float(service in {"http", "https", "dns", "ssh"}),
-        "num_failed_logins": _number(event.get("failed_logins", 0)),
-        "logged_in": float(state in {"SF", "S1", "ESTABLISHED"}),
-        "num_compromised": _number(event.get("num_compromised", 0)),
-        "num_root": _number(event.get("num_root", 0)),
-        "num_file_creations": _number(event.get("num_file_creations", 0)),
-        "num_shells": _number(event.get("num_shells", 0)),
-        "num_access_files": _number(event.get("num_access_files", 0)),
-        "count": packets,
-        "srv_count": packets,
-        "serror_rate": float(state in {"S0", "REJ", "RSTO", "RSTR"}),
-        "rerror_rate": float(state in {"REJ", "RSTO", "RSTR"}),
-        "same_srv_rate": 1.0,
-        "diff_srv_rate": 0.0,
+        "src_packets": src_packets,
+        "dst_packets": dst_packets,
+        "src_port": src_port,
+        "dst_port": dst_port,
+        "count": _number(event.get("count", packets)),
+        "srv_count": _number(event.get("srv_count", packets)),
+        "serror_rate": _number(event.get("serror_rate", float(failed))),
+        "rerror_rate": _number(event.get("rerror_rate", float(rejected))),
+        "same_srv_rate": _number(event.get("same_srv_rate", 1.0)),
+        "diff_srv_rate": _number(event.get("diff_srv_rate", 0.0)),
+        "tcp_syn": has_flag("syn", 0x02, "s"),
+        "tcp_ack": has_flag("ack", 0x10, "a"),
+        "tcp_rst": has_flag("rst", 0x04, "r"),
+        "tcp_fin": has_flag("fin", 0x01, "f"),
+        "service_http": float(http),
+        "service_dns": float(dns),
     }
 
 
@@ -155,9 +171,22 @@ class ModelBundle:
                 f"Trained model artifacts missing: expected {model_path} and {scaler_path}. "
                 "Train with representative labeled traffic before enabling inference."
             )
+        metadata_path = model_dir / "model_metadata.json"
+        if not metadata_path.is_file():
+            raise ValueError("Model metadata is missing; retrain using scripts/train_nids_model.py with labeled flow data")
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        if metadata.get("schema_version") != MODEL_SCHEMA_VERSION:
+            raise ValueError("Model feature schema is incompatible; retrain using the current flow-v1 schema")
+        if metadata.get("training_data_type") != "user_supplied_labeled_flows":
+            raise ValueError("Model was not trained from user-supplied labeled flow data")
         self.model = joblib.load(model_path)
         self.scaler = joblib.load(scaler_path)
-        self.features = list(getattr(self.model, "feature_names_in_", getattr(self.scaler, "feature_names_in_", FEATURE_NAMES)))
+        self.features = list(metadata.get("feature_names", []))
+        if self.features != FEATURE_NAMES:
+            raise ValueError("Model metadata feature names do not match the current flow-v1 schema")
+        scaler_features = list(getattr(self.scaler, "feature_names_in_", self.features))
+        if scaler_features != self.features:
+            raise ValueError("Scaler feature order differs from model metadata")
         self.model_name = type(self.model).__name__
 
     def predict(self, values: dict[str, float]) -> tuple[int, float]:
