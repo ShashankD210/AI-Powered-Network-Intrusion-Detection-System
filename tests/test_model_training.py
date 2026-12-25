@@ -22,7 +22,9 @@ def test_labeled_flow_training_produces_loadable_versioned_model(tmp_path):
 
     evaluation = evaluate_csv(dataset, tmp_path / "models")
     assert "false_positive_rate" in evaluation
-    assert "roc_auc" in evaluation\n\n    bundle = ModelBundle(tmp_path / "models")
+    assert "roc_auc" in evaluation
+
+    bundle = ModelBundle(tmp_path / "models")
     prediction, confidence = bundle.predict({name: 0.0 for name in FEATURE_NAMES})
     assert prediction in {0, 1}
     assert 0.0 <= confidence <= 1.0
