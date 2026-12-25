@@ -40,3 +40,27 @@ def test_zeek_conn_event_maps_to_features():
 def test_invalid_numeric_values_are_safe():
     features = event_to_features({"flow": {"age": "not-a-number"}})
     assert features["duration"] == 0
+
+def test_fixture_events_are_parsed_and_inferred(monkeypatch, tmp_path):
+    import logging
+    import src.nids_pipeline as pipeline
+
+    class PositiveModel:
+        model_name = "FixtureModel"
+        def predict(self, features):
+            assert features["src_bytes"] > 0
+            return 1, 0.97
+
+    monkeypatch.setattr(pipeline, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(pipeline, "SINKS", None)
+    fixture = Path(__file__).parent / "fixtures" / "suricata-eve-flow.jsonl"
+    events = list(pipeline.iter_suricata(fixture))
+    assert len(events) == 2
+    alert = pipeline.infer_event(events[0], PositiveModel(), logging.getLogger("test"))
+    assert alert is not None
+    assert alert["src_ip"] == "10.10.0.5"
+    assert alert["confidence"] == 0.97
+    assert (tmp_path / "features.jsonl").exists()
+    assert (tmp_path / "ml_alerts.jsonl").exists()
+    saved = json.loads((tmp_path / "ml_alerts.jsonl").read_text().splitlines()[0])
+    assert saved["alert_id"].startswith("NIDS-")
