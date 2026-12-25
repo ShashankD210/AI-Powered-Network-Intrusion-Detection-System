@@ -39,7 +39,9 @@ def evaluate_csv(dataset: Path, model_dir: Path = DEFAULT_MODEL_DIR) -> dict[str
     frame = pd.read_csv(dataset)
     if "true_label" not in frame:
         raise ValueError("Dataset must include a true_label column containing 0=benign, 1=malicious")
-    features = list(metadata.get("feature_names", []))\n    if features != FEATURE_NAMES or list(getattr(scaler, "feature_names_in_", features)) != features:\n        raise ValueError("Model/scaler feature order does not match the flow-v1 schema")
+    features = list(metadata.get("feature_names", []))
+    if features != FEATURE_NAMES or list(getattr(scaler, "feature_names_in_", features)) != features:
+        raise ValueError("Model/scaler feature order does not match the flow-v1 schema")
     if not features:
         raise ValueError("Model artifact does not expose feature_names_in_; retrain with named feature columns")
     missing = sorted(set(features) - set(frame.columns))
