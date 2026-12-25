@@ -164,7 +164,7 @@ Common options:
 
 ## Detection pipeline maturity
 
-The current ML alert generator in the orchestration scripts is a synthetic/demo producer: it creates randomized sample alerts and does not yet consume live packet or flow features for model inference. Treat generated alerts and dashboard metrics as demonstration data, not validated detections. Before production deployment, implement and test a real ingestion-to-feature-to-model pipeline, calibrate thresholds against representative datasets, and measure false-positive/false-negative rates.
+The orchestration path now uses real Suricata EVE and Zeek connection records (or optional authorized Scapy capture) for feature extraction and model inference; it no longer generates randomized ML alerts. This establishes a real ingestion path, **not** validated detection quality. Train only on representative, correctly labeled flow data, evaluate on a separate held-out dataset, review false positives and false negatives, and tune thresholds before operational use. Fixture tests validate software behavior but do not establish production detection accuracy.
 
 ## Security notes
 

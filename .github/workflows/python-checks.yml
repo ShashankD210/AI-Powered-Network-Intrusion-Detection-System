@@ -2,7 +2,7 @@ name: Python checks
 
 on:
   push:
-    branches: ["main", "security-and-maintenance-hardening", "nids-production-readiness", "nids-ci-zeek-source-fix"]
+    branches: ["main", "security-and-maintenance-hardening", "nids-production-readiness", "nids-ci-zeek-source-fix", "nids-source-attribution-hardening"]
   pull_request:
     branches: ["main"]
 
