@@ -80,3 +80,24 @@ def test_tcp_flags_are_extracted_from_suricata_flow():
     assert features["tcp_syn"] == 1.0
     assert features["tcp_ack"] == 1.0
     assert features["service_http"] == 0.0
+
+def test_suricata_signature_alerts_are_not_misclassified_as_ml_flows(monkeypatch, tmp_path):
+    import src.nids_pipeline as pipeline
+
+    class UnusedModel:
+        def predict(self, features):
+            raise AssertionError("Signature events must not be sent through the ML model")
+
+    monkeypatch.setattr(pipeline, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(pipeline, "SINKS", None)
+    alert = pipeline.infer_event({
+        "event_type": "alert",
+        "src_ip": "192.0.2.50",
+        "dest_ip": "198.51.100.2",
+        "dest_port": 443,
+        "proto": "TCP",
+        "alert": {"signature": "Test exploit signature", "severity": 1},
+    }, UnusedModel(), logging.getLogger("test"))
+    assert alert["source"] == "suricata_signature"
+    assert alert["severity"] == "critical"
+    assert alert["model"] == "Suricata signature engine"
