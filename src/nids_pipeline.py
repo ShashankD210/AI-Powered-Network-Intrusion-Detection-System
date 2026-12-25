@@ -257,7 +257,17 @@ def follow_file(path: Path, parser: Any, bundle: ModelBundle, logger: logging.Lo
             except Exception as exc:
                 log_event(logger, logging.ERROR, "inference_error", error=str(exc))
     except FileNotFoundError:
-        pass
+        while not STOP and not path.exists():
+            time.sleep(1)
+        if STOP:
+            return
+        for event in parser(path):
+            if STOP:
+                return
+            try:
+                infer_event(event, bundle, logger)
+            except Exception as exc:
+                log_event(logger, logging.ERROR, "inference_error", error=str(exc))
 
     zeek_fields: list[str] = []
     if parser is iter_zeek_json and path.exists():
