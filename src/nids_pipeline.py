@@ -221,6 +221,18 @@ def append_jsonl(path: Path, payload: dict[str, Any]) -> None:
         handle.write(json.dumps(payload, separators=(",", ":")) + "\n")
 
 
+def event_source(event: dict[str, Any]) -> str:
+    """Return the originating sensor for an event without guessing unknown sources."""
+    if event.get("event_type") == "flow":
+        return "suricata"
+    declared_source = event.get("source")
+    if declared_source in {"zeek", "pcap"}:
+        return str(declared_source)
+    if any(key in event for key in ("id.orig_h", "orig_h")):
+        return "zeek"
+    return "network_event"
+
+
 def infer_event(event: dict[str, Any], bundle: ModelBundle, logger: logging.Logger) -> dict[str, Any] | None:
     if event.get("event_type") == "alert":
         EVENTS_PROCESSED.labels("suricata").inc()
@@ -249,7 +261,7 @@ def infer_event(event: dict[str, Any], bundle: ModelBundle, logger: logging.Logg
         return alert
 
     normalized = normalize_event(event)
-    source = "suricata" if event.get("event_type") == "flow" else "pcap" if event.get("source") == "pcap" else "zeek"
+    source = event_source(event)
     EVENTS_PROCESSED.labels(source).inc()
     append_jsonl(LOG_DIR / "features.jsonl", normalized)
     if SINKS:
@@ -273,7 +285,7 @@ def infer_event(event: dict[str, Any], bundle: ModelBundle, logger: logging.Logg
         "confidence": round(confidence, 5),
         "model": bundle.model_name,
         "action": "logged",
-        "source": "suricata" if event.get("event_type") == "flow" else "pcap" if event.get("source") == "pcap" else "zeek" if "id.orig_h" in event else "network_event",
+        "source": source,
     }
     append_jsonl(LOG_DIR / "ml_alerts.jsonl", alert)
     ML_ALERTS.labels(alert["severity"]).inc()
