@@ -40,6 +40,7 @@ STOP = False
 SINKS: "OutputSinks | None" = None
 EVENTS_PROCESSED = Counter("nids_events_processed_total", "Network events processed for inference", ["source"])
 ML_ALERTS = Counter("nids_ml_alerts_total", "Model-positive network alerts emitted", ["severity"])
+SIGNATURE_ALERTS = Counter("nids_signature_alerts_total", "Suricata signature alerts emitted", ["severity"])
 INFERENCE_ERRORS = Counter("nids_inference_errors_total", "Errors during feature extraction or inference")
 INFERENCE_CONFIDENCE = Histogram("nids_inference_confidence", "Confidence of model-positive detections", buckets=(0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99, 1.0))
 
@@ -217,6 +218,31 @@ def append_jsonl(path: Path, payload: dict[str, Any]) -> None:
 
 
 def infer_event(event: dict[str, Any], bundle: ModelBundle, logger: logging.Logger) -> dict[str, Any] | None:
+    if event.get("event_type") == "alert":
+        signature = event.get("alert", {}) if isinstance(event.get("alert"), dict) else {}
+        raw_severity = int(_number(signature.get("severity", 3), 3))
+        severity = {1: "critical", 2: "high", 3: "medium"}.get(raw_severity, "low")
+        alert = {
+            "timestamp": event.get("timestamp") or datetime.now(timezone.utc).isoformat(),
+            "alert_id": f"NIDS-SURICATA-{uuid.uuid4().hex[:12]}",
+            "type": signature.get("category") or signature.get("signature") or "Suricata signature",
+            "severity": severity,
+            "src_ip": event.get("src_ip", "unknown"),
+            "dst_ip": event.get("dest_ip", "unknown"),
+            "dst_port": int(_number(event.get("dest_port", 0))),
+            "protocol": str(event.get("proto", "unknown")).upper(),
+            "confidence": 1.0,
+            "model": "Suricata signature engine",
+            "action": "logged",
+            "source": "suricata_signature",
+        }
+        append_jsonl(LOG_DIR / "ml_alerts.jsonl", alert)
+        SIGNATURE_ALERTS.labels(severity).inc()
+        log_event(logger, logging.WARNING, "signature_alert", alert_id=alert["alert_id"], signature=alert["type"], severity=severity)
+        if SINKS:
+            SINKS.publish("nids.alerts", alert, "nids-alerts")
+        return alert
+
     normalized = normalize_event(event)
     source = "suricata" if event.get("event_type") == "flow" else "pcap" if event.get("source") == "pcap" else "zeek"
     EVENTS_PROCESSED.labels(source).inc()
