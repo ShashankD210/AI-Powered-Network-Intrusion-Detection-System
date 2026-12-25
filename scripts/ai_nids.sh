@@ -13,6 +13,7 @@ set -euo pipefail
 RED='\033[0;31m';   GREEN='\033[0;32m';  YELLOW='\033[1;33m'
 BLUE='\033[0;34m';  CYAN='\033[0;36m';   BOLD='\033[1m';  NC='\033[0m'
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NIDS_DIR="${HOME}/.ai_nids"
 LOG_DIR="${NIDS_DIR}/logs"
 MODEL_DIR="${NIDS_DIR}/models"
@@ -618,52 +619,29 @@ cmd_start() {
         log "Elasticsearch started"
     fi
 
-    # ML Inference Engine
-    # shellcheck source=/dev/null
-    source "${VENV_DIR}/bin/activate" 2>/dev/null || true
-    python3 << 'ML_ENGINE' &
-import time, json, random, os
-from datetime import datetime
+    # ML Inference Engine — consume real sensor flows; never synthesize alerts.
+    local PYTHON_BIN="${VENV_DIR}/bin/python"
+    [[ -x "${PYTHON_BIN}" ]] || PYTHON_BIN="$(command -v python3)"
+    local SURICATA_EVE="${NIDS_SURICATA_EVE:-/var/log/suricata/eve.json}"
+    local ZEEK_CONN="${NIDS_ZEEK_CONN_LOG:-}"
+    local PIPELINE="${SCRIPT_DIR}/../src/nids_pipeline.py"
 
-print("[ML ENGINE] Starting AI inference engine...")
-print("[ML ENGINE] Loading models from ~/.ai_nids/models/")
-
-attack_types = ["DDoS Flood","Port Scan","SQL Injection","Brute Force",
-                "C2 Beacon","XSS Attempt","Data Exfil","Zero-Day Anomaly"]
-severities   = ["critical","high","medium","low"]
-
-log_path = os.path.expanduser("~/.ai_nids/logs/ml_alerts.jsonl")
-os.makedirs(os.path.dirname(log_path), exist_ok=True)
-
-print("[ML ENGINE] Listening on Kafka topic: nids.features")
-print("[ML ENGINE] Outputting alerts to:", log_path)
-print("[ML ENGINE] AI pipeline active. Press Ctrl+C to stop.\n")
-
-counter = 0
-with open(log_path, "a") as f:
-    while True:
-        if random.random() > 0.7:
-            alert = {
-                "timestamp": datetime.utcnow().isoformat(),
-                "alert_id": f"NIDS-{counter:06d}",
-                "type": random.choice(attack_types),
-                "severity": random.choice(severities),
-                "src_ip": f"{random.randint(1,254)}.{random.randint(1,254)}.{random.randint(1,254)}.{random.randint(1,254)}",
-                "dst_ip": "192.168.1.1",
-                "dst_port": random.choice([80,443,22,3306,8080,53]),
-                "protocol": random.choice(["TCP","UDP","ICMP"]),
-                "confidence": round(random.uniform(0.70,0.99),3),
-                "model": random.choice(["RandomForest","LSTM","Autoencoder","IsolationForest"]),
-                "action": "blocked" if random.random() > 0.5 else "logged"
-            }
-            f.write(json.dumps(alert) + "\n")
-            f.flush()
-            print(f"[ALERT] [{alert['severity'].upper():8s}] {alert['type']:20s} | {alert['src_ip']:15s} | conf={alert['confidence']:.2%} | {alert['model']}")
-            counter += 1
-        time.sleep(random.uniform(0.5, 2.0))
-ML_ENGINE
-    echo $! > "${NIDS_DIR}/ml_engine.pid"
-    deactivate 2>/dev/null || true
+    if [[ ! -f "${MODEL_DIR}/rf_model.pkl" || ! -f "${MODEL_DIR}/scaler.pkl" ]]; then
+        warn "Trained model artifacts are missing. Run '$0 train --dataset <labeled-flows.csv>' before starting ML inference."
+    elif [[ ! -f "${PIPELINE}" ]]; then
+        warn "Inference pipeline missing: ${PIPELINE}"
+    else
+        export NIDS_MODEL_DIR="${MODEL_DIR}"
+        export NIDS_LOG_DIR="${LOG_DIR}"
+        local PIPELINE_ARGS=(--suricata-eve "${SURICATA_EVE}" --model-dir "${MODEL_DIR}")
+        if [[ -n "${ZEEK_CONN}" ]]; then
+            PIPELINE_ARGS+=(--zeek-conn "${ZEEK_CONN}")
+        fi
+        log "Starting real sensor-to-feature-to-model inference..."
+        "${PYTHON_BIN}" "${PIPELINE}" "${PIPELINE_ARGS[@]}" \
+            >> "${LOG_DIR}/ml_engine.log" 2>&1 &
+        echo $! > "${NIDS_DIR}/ml_engine.pid"
+    fi
 
     echo ""
     log "${GREEN}${BOLD}AI-NIDS stack is running!${NC}"
