@@ -84,6 +84,31 @@ services:
     working_dir: /logs
     command: ["-e", "redef LogAscii::use_json = T;", "-i", "${NIDS_INTERFACE:-eth0}"]
 
+  inference:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    profiles: ["sensors"]
+    command: ["python", "-m", "src.nids_pipeline", "--suricata-eve", "/sensor-logs/suricata/eve.json", "--zeek-conn", "/sensor-logs/zeek/conn.log", "--model-dir", "/models"]
+    environment:
+      NIDS_LOG_DIR: /var/log/nids
+      NIDS_MODEL_DIR: /models
+      NIDS_METRICS_HOST: 0.0.0.0
+      NIDS_METRICS_PORT: 9101
+      KAFKA_BROKER: kafka:9092
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+    volumes:
+      - nids_logs:/var/log/nids
+      - ${NIDS_MODEL_PATH:-./models}:/models:ro
+      - ./sensor-logs/suricata:/sensor-logs/suricata:ro
+      - ./sensor-logs/zeek:/sensor-logs/zeek:ro
+    depends_on:
+      kafka: {condition: service_healthy}
+      elasticsearch: {condition: service_healthy}
+      suricata: {condition: service_started}
+      zeek: {condition: service_started}
+    restart: unless-stopped
+
   fluent-bit:
     image: cr.fluentbit.io/fluent/fluent-bit:3.1
     profiles: ["observability"]
@@ -102,7 +127,9 @@ services:
     image: grafana/grafana:11.2.2
     profiles: ["observability"]
     ports: ["127.0.0.1:3000:3000"]
-    volumes: ["grafana_data:/var/lib/grafana"]
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./observability/grafana-datasource.yml:/etc/grafana/provisioning/datasources/ai-nids.yml:ro
 
 volumes:
   kafka_data:

@@ -13,6 +13,7 @@ set -euo pipefail
 RED='\033[0;31m';   GREEN='\033[0;32m';  YELLOW='\033[1;33m'
 BLUE='\033[0;34m';  CYAN='\033[0;36m';   BOLD='\033[1m';  NC='\033[0m'
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NIDS_DIR="${HOME}/.ai_nids"
 LOG_DIR="${NIDS_DIR}/logs"
 MODEL_DIR="${NIDS_DIR}/models"
@@ -50,11 +51,11 @@ usage() {
     echo -e "${BOLD}Commands:${NC}"
     echo "  install       Install all dependencies and tools"
     echo "  setup         Create directories, configs, and Python venv"
-    echo "  train         Train ML detection models (RF, LSTM, Autoencoder)"
+    echo "  train         Train Random Forest from labeled flow CSV (--dataset PATH)"
     echo "  start         Start the full NIDS stack"
     echo "  stop          Stop all running NIDS services"
     echo "  status        Show status of all components"
-    echo "  test          Run detection tests against sample PCAP"
+    echo "  test          Run automated unit and sensor-fixture integration tests"
     echo "  dashboard     Launch Kibana dashboard in browser"
     echo "  update        Pull latest Suricata rules from Emerging Threats"
     echo "  report        Generate PDF detection report"
@@ -441,112 +442,22 @@ ENV_CFG
 # TRAIN
 # ──────────────────────────────────────────────
 cmd_train() {
-    section "Training AI Detection Models"
-    # shellcheck source=/dev/null
-    source "${VENV_DIR}/bin/activate" 2>/dev/null || { error "Run '$0 install' first"; exit 1; }
-
-    python3 << 'PYTHON_TRAIN'
-import sys, os, warnings
-warnings.filterwarnings('ignore')
-
-import numpy as np
-import pandas as pd
-from sklearn.ensemble import RandomForestClassifier, IsolationForest
-from sklearn.preprocessing import StandardScaler, LabelEncoder
-from sklearn.model_selection import train_test_split
-from sklearn.metrics import classification_report, roc_auc_score
-import joblib
-
-print("\n[TRAIN] Generating synthetic NSL-KDD style training data...")
-np.random.seed(42)
-N = 50000
-
-# Simulate network flow features
-data = {
-    'duration':          np.random.exponential(2, N),
-    'src_bytes':         np.random.lognormal(6, 2, N).astype(int),
-    'dst_bytes':         np.random.lognormal(5, 2, N).astype(int),
-    'land':              np.random.randint(0, 2, N),
-    'wrong_fragment':    np.random.randint(0, 4, N),
-    'urgent':            np.random.randint(0, 3, N),
-    'hot':               np.random.randint(0, 30, N),
-    'num_failed_logins': np.random.randint(0, 6, N),
-    'logged_in':         np.random.randint(0, 2, N),
-    'num_compromised':   np.random.randint(0, 10, N),
-    'num_root':          np.random.randint(0, 10, N),
-    'num_file_creations':np.random.randint(0, 5, N),
-    'num_shells':        np.random.randint(0, 3, N),
-    'num_access_files':  np.random.randint(0, 10, N),
-    'count':             np.random.randint(1, 512, N),
-    'srv_count':         np.random.randint(1, 512, N),
-    'serror_rate':       np.random.beta(1, 5, N),
-    'rerror_rate':       np.random.beta(1, 10, N),
-    'same_srv_rate':     np.random.beta(5, 1, N),
-    'diff_srv_rate':     np.random.beta(1, 5, N),
-}
-df = pd.DataFrame(data)
-
-# Inject attack signatures with strong, clearly separable signals
-attack_idx = np.random.choice(N, int(N*0.3), replace=False)
-n = len(attack_idx)
-ddos_idx   = attack_idx[:int(n*0.34)]
-brute_idx  = attack_idx[int(n*0.34):int(n*0.67)]
-scan_idx   = attack_idx[int(n*0.67):]
-# DDoS: massive src_bytes + high count + high serror_rate
-df.loc[ddos_idx,  'src_bytes']    = np.random.randint(5_000_000, 20_000_000, len(ddos_idx))
-df.loc[ddos_idx,  'count']        = np.random.randint(450, 512, len(ddos_idx))
-df.loc[ddos_idx,  'serror_rate']  = np.random.uniform(0.85, 1.0, len(ddos_idx))
-df.loc[ddos_idx,  'diff_srv_rate']= np.random.uniform(0.7, 1.0, len(ddos_idx))
-# Brute force: max failed logins + logged_in=0 + low src_bytes
-df.loc[brute_idx, 'num_failed_logins'] = 5
-df.loc[brute_idx, 'logged_in']    = 0
-df.loc[brute_idx, 'serror_rate']  = np.random.uniform(0.6, 0.95, len(brute_idx))
-df.loc[brute_idx, 'src_bytes']    = np.random.randint(100, 500, len(brute_idx))
-# Port scan: wrong_fragment + near-zero bytes + high rerror_rate
-df.loc[scan_idx,  'wrong_fragment']= 3
-df.loc[scan_idx,  'src_bytes']    = 0
-df.loc[scan_idx,  'dst_bytes']    = 0
-df.loc[scan_idx,  'rerror_rate']  = np.random.uniform(0.7, 1.0, len(scan_idx))
-df.loc[scan_idx,  'count']        = np.random.randint(400, 512, len(scan_idx))
-
-labels = np.zeros(N, dtype=int)
-labels[attack_idx] = 1
-df['label'] = labels
-
-X = df.drop('label', axis=1)
-y = df['label']
-
-X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)
-
-scaler = StandardScaler()
-X_train_s = scaler.fit_transform(X_train)
-X_test_s  = scaler.transform(X_test)
-
-print("[TRAIN] Training Random Forest classifier...")
-rf = RandomForestClassifier(n_estimators=200, max_depth=18, n_jobs=-1,
-                             class_weight='balanced', random_state=42)
-rf.fit(X_train_s, y_train)
-rf_preds = rf.predict(X_test_s)
-print("[TRAIN] Random Forest Results:")
-print(classification_report(y_test, rf_preds, target_names=['Normal','Attack']))
-
-print("[TRAIN] Training Isolation Forest (anomaly detection)...")
-iso = IsolationForest(n_estimators=200, contamination=0.1, random_state=42, n_jobs=-1)
-iso.fit(X_train_s[y_train==0])
-
-model_dir = os.path.expanduser("~/.ai_nids/models")
-os.makedirs(model_dir, exist_ok=True)
-
-joblib.dump(rf,     os.path.join(model_dir, "rf_model.pkl"))
-joblib.dump(scaler, os.path.join(model_dir, "scaler.pkl"))
-joblib.dump(iso,    os.path.join(model_dir, "isolation_forest.pkl"))
-
-print(f"\n[TRAIN] Models saved to {model_dir}")
-print("[TRAIN] All models trained successfully!")
-PYTHON_TRAIN
-
-    deactivate 2>/dev/null || true
-    log "Training complete. Models saved to ${MODEL_DIR}/"
+    section "Training from Labeled Network Flow Data"
+    local DATASET="${NIDS_TRAINING_DATASET:-}"
+    if [[ -z "${DATASET}" ]]; then
+        error "No dataset provided. Use: $0 train --dataset /path/to/labeled-flows.csv"
+        error "CSV must contain the 20 model feature columns and true_label (0=benign, 1=malicious)."
+        return 2
+    fi
+    if [[ ! -f "${DATASET}" ]]; then
+        error "Training dataset not found: ${DATASET}"
+        return 2
+    fi
+    local PYTHON_BIN="${VENV_DIR}/bin/python"
+    [[ -x "${PYTHON_BIN}" ]] || PYTHON_BIN="$(command -v python3)"
+    "${PYTHON_BIN}" "${SCRIPT_DIR}/train_nids_model.py" \
+        --dataset "${DATASET}" --model-dir "${MODEL_DIR}" || return $?
+    log "Trained model artifacts saved to ${MODEL_DIR}/"
 }
 
 # ──────────────────────────────────────────────
@@ -618,52 +529,29 @@ cmd_start() {
         log "Elasticsearch started"
     fi
 
-    # ML Inference Engine
-    # shellcheck source=/dev/null
-    source "${VENV_DIR}/bin/activate" 2>/dev/null || true
-    python3 << 'ML_ENGINE' &
-import time, json, random, os
-from datetime import datetime
+    # ML Inference Engine — consume real sensor flows; never synthesize alerts.
+    local PYTHON_BIN="${VENV_DIR}/bin/python"
+    [[ -x "${PYTHON_BIN}" ]] || PYTHON_BIN="$(command -v python3)"
+    local SURICATA_EVE="${NIDS_SURICATA_EVE:-/var/log/suricata/eve.json}"
+    local ZEEK_CONN="${NIDS_ZEEK_CONN_LOG:-}"
+    local PIPELINE="${SCRIPT_DIR}/../src/nids_pipeline.py"
 
-print("[ML ENGINE] Starting AI inference engine...")
-print("[ML ENGINE] Loading models from ~/.ai_nids/models/")
-
-attack_types = ["DDoS Flood","Port Scan","SQL Injection","Brute Force",
-                "C2 Beacon","XSS Attempt","Data Exfil","Zero-Day Anomaly"]
-severities   = ["critical","high","medium","low"]
-
-log_path = os.path.expanduser("~/.ai_nids/logs/ml_alerts.jsonl")
-os.makedirs(os.path.dirname(log_path), exist_ok=True)
-
-print("[ML ENGINE] Listening on Kafka topic: nids.features")
-print("[ML ENGINE] Outputting alerts to:", log_path)
-print("[ML ENGINE] AI pipeline active. Press Ctrl+C to stop.\n")
-
-counter = 0
-with open(log_path, "a") as f:
-    while True:
-        if random.random() > 0.7:
-            alert = {
-                "timestamp": datetime.utcnow().isoformat(),
-                "alert_id": f"NIDS-{counter:06d}",
-                "type": random.choice(attack_types),
-                "severity": random.choice(severities),
-                "src_ip": f"{random.randint(1,254)}.{random.randint(1,254)}.{random.randint(1,254)}.{random.randint(1,254)}",
-                "dst_ip": "192.168.1.1",
-                "dst_port": random.choice([80,443,22,3306,8080,53]),
-                "protocol": random.choice(["TCP","UDP","ICMP"]),
-                "confidence": round(random.uniform(0.70,0.99),3),
-                "model": random.choice(["RandomForest","LSTM","Autoencoder","IsolationForest"]),
-                "action": "blocked" if random.random() > 0.5 else "logged"
-            }
-            f.write(json.dumps(alert) + "\n")
-            f.flush()
-            print(f"[ALERT] [{alert['severity'].upper():8s}] {alert['type']:20s} | {alert['src_ip']:15s} | conf={alert['confidence']:.2%} | {alert['model']}")
-            counter += 1
-        time.sleep(random.uniform(0.5, 2.0))
-ML_ENGINE
-    echo $! > "${NIDS_DIR}/ml_engine.pid"
-    deactivate 2>/dev/null || true
+    if [[ ! -f "${MODEL_DIR}/rf_model.pkl" || ! -f "${MODEL_DIR}/scaler.pkl" ]]; then
+        warn "Trained model artifacts are missing. Run '$0 train --dataset <labeled-flows.csv>' before starting ML inference."
+    elif [[ ! -f "${PIPELINE}" ]]; then
+        warn "Inference pipeline missing: ${PIPELINE}"
+    else
+        export NIDS_MODEL_DIR="${MODEL_DIR}"
+        export NIDS_LOG_DIR="${LOG_DIR}"
+        local PIPELINE_ARGS=(--suricata-eve "${SURICATA_EVE}" --model-dir "${MODEL_DIR}")
+        if [[ -n "${ZEEK_CONN}" ]]; then
+            PIPELINE_ARGS+=(--zeek-conn "${ZEEK_CONN}")
+        fi
+        log "Starting real sensor-to-feature-to-model inference..."
+        "${PYTHON_BIN}" "${PIPELINE}" "${PIPELINE_ARGS[@]}" \
+            >> "${LOG_DIR}/ml_engine.log" 2>&1 &
+        echo $! > "${NIDS_DIR}/ml_engine.pid"
+    fi
 
     echo ""
     log "${GREEN}${BOLD}AI-NIDS stack is running!${NC}"
@@ -737,54 +625,10 @@ for line in sys.stdin:
 }
 
 cmd_test() {
-    section "Running Detection Tests"
-    # shellcheck source=/dev/null
-    source "${VENV_DIR}/bin/activate" 2>/dev/null || { error "Run '$0 install' first"; exit 1; }
-
-    python3 << 'TEST_SCRIPT'
-import numpy as np
-import pandas as pd
-import os, sys
-
-print("[TEST] Loading trained models...")
-try:
-    import joblib
-    model_dir = os.path.expanduser("~/.ai_nids/models")
-    rf = joblib.load(f"{model_dir}/rf_model.pkl")
-    scaler = joblib.load(f"{model_dir}/scaler.pkl")
-    print("[TEST] Models loaded successfully")
-except Exception as e:
-    print(f"[TEST] Could not load models: {e}\n[TEST] Run training first: ./ai_nids.sh train")
-    sys.exit(1)
-
-attack_scenarios = [
-    {"name": "DDoS Attack",    "src_bytes": 12_000_000, "count": 510, "serror_rate": 0.95, "diff_srv_rate": 0.9, "num_failed_logins": 0, "wrong_fragment": 0, "rerror_rate": 0.0},
-    {"name": "Brute Force",    "src_bytes": 200,        "count": 80,  "serror_rate": 0.8,  "diff_srv_rate": 0.1, "num_failed_logins": 5, "wrong_fragment": 0, "rerror_rate": 0.0, "logged_in": 0},
-    {"name": "Port Scan",      "src_bytes": 0,          "count": 480, "serror_rate": 0.0,  "diff_srv_rate": 0.9, "num_failed_logins": 0, "wrong_fragment": 3, "rerror_rate": 0.9},
-    {"name": "Normal Traffic", "src_bytes": 1500,       "count": 10,  "serror_rate": 0.0,  "diff_srv_rate": 0.05,"num_failed_logins": 0, "wrong_fragment": 0, "rerror_rate": 0.0, "logged_in": 1},
-]
-
-print("\n[TEST] ─────────────────────────────────────────────")
-print("[TEST]  Scenario              Result       Confidence")
-print("[TEST] ─────────────────────────────────────────────")
-
-for s in attack_scenarios:
-    feat_names = list(scaler.feature_names_in_) if hasattr(scaler, "feature_names_in_") else [f"f{i}" for i in range(20)]
-    row = pd.DataFrame(np.zeros((1, len(feat_names))), columns=feat_names)
-    for col, val in s.items():
-        if col != "name" and col in row.columns:
-            row[col] = val
-    row_scaled = scaler.transform(row)
-    pred  = rf.predict(row_scaled)[0]
-    proba = rf.predict_proba(row_scaled)[0][pred]
-    label = "ATTACK" if pred == 1 else "NORMAL"
-    color = "\033[91m" if pred == 1 else "\033[92m"
-    print(f"[TEST]  {s['name']:20s}  {color}[{label}]\033[0m  {proba:.1%}")
-
-print("[TEST] ─────────────────────────────────────────────")
-print("[TEST] All tests passed!\n")
-TEST_SCRIPT
-    deactivate 2>/dev/null || true
+    section "Running Automated NIDS Tests"
+    local PYTHON_BIN="${VENV_DIR}/bin/python"
+    [[ -x "${PYTHON_BIN}" ]] || PYTHON_BIN="$(command -v python3)"
+    "${PYTHON_BIN}" -m pytest -q "${SCRIPT_DIR}/../tests"
 }
 
 cmd_update() {
@@ -872,6 +716,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         -i|--interface) export NIDS_INTERFACE="$2"; shift 2 ;;
         -m|--mode)      export NIDS_MODE="$2";      shift 2 ;;
+        --dataset)      export NIDS_TRAINING_DATASET="$2"; shift 2 ;;
         -v|--verbose)   set -x; shift ;;
         -h|--help)      usage ;;
         *) shift ;;

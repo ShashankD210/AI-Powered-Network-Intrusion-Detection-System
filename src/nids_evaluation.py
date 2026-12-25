@@ -1,13 +1,14 @@
 """Offline model evaluation and append-only false-positive feedback tracking.
 
 Input CSV columns: the model's feature columns, plus true_label (0/1).
-Optional predicted_label can be supplied for reviewed alerts. Metrics are
+Metrics are
 computed against labels; do not report synthetic-data scores as production KPIs.
 """
 from __future__ import annotations
 
 import argparse
 import csv
+from collections import Counter
 import json
 import os
 from datetime import datetime, timezone
@@ -27,13 +28,21 @@ def evaluate_csv(dataset: Path, model_dir: Path = DEFAULT_MODEL_DIR) -> dict[str
     model = joblib.load(model_dir / "rf_model.pkl")
     scaler = joblib.load(model_dir / "scaler.pkl")
     try:
-        from .nids_pipeline import FEATURE_NAMES
+        from .nids_pipeline import FEATURE_NAMES, MODEL_SCHEMA_VERSION
     except ImportError:
-        from nids_pipeline import FEATURE_NAMES
+        from nids_pipeline import FEATURE_NAMES, MODEL_SCHEMA_VERSION
+    metadata_path = model_dir / "model_metadata.json"
+    if not metadata_path.is_file():
+        raise ValueError("Model metadata missing; train using scripts/train_nids_model.py")
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    if metadata.get("schema_version") != MODEL_SCHEMA_VERSION or metadata.get("training_data_type") != "user_supplied_labeled_flows":
+        raise ValueError("Model is not compatible with the current flow-v1 schema or was not trained on labeled flow data")
     frame = pd.read_csv(dataset)
     if "true_label" not in frame:
         raise ValueError("Dataset must include a true_label column containing 0=benign, 1=malicious")
-    features = list(getattr(model, "feature_names_in_", getattr(scaler, "feature_names_in_", FEATURE_NAMES)))
+    features = list(metadata.get("feature_names", []))
+    if features != FEATURE_NAMES or list(getattr(scaler, "feature_names_in_", features)) != features:
+        raise ValueError("Model/scaler feature order does not match the flow-v1 schema")
     if not features:
         raise ValueError("Model artifact does not expose feature_names_in_; retrain with named feature columns")
     missing = sorted(set(features) - set(frame.columns))
@@ -75,20 +84,51 @@ def read_evaluation_summary(log_dir: Path = DEFAULT_LOG_DIR) -> dict[str, Any]:
                 latest = json.loads(line)
             except json.JSONDecodeError:
                 continue
-    feedback: dict[str, int] = {}
+    latest_verdict_by_alert: dict[str, str] = {}
     if feedback_path.exists():
         for line in feedback_path.read_text(encoding="utf-8").splitlines():
             try:
-                verdict = json.loads(line).get("verdict", "unknown")
-                feedback[verdict] = feedback.get(verdict, 0) + 1
+                item = json.loads(line)
+                if item.get("alert_id"):
+                    latest_verdict_by_alert[str(item["alert_id"])] = str(item.get("verdict", "unknown"))
             except json.JSONDecodeError:
                 continue
-    return {"latest_metrics": latest, "feedback_counts": feedback}
+    feedback = dict(Counter(latest_verdict_by_alert.values()))
+    reviewed = feedback.get("false_positive", 0) + feedback.get("true_positive", 0) + feedback.get("benign", 0) + feedback.get("malicious", 0)
+    reviewed_false_positive = feedback.get("false_positive", 0) + feedback.get("benign", 0)
+    reviewed_true_positive = feedback.get("true_positive", 0) + feedback.get("malicious", 0)
+    return {
+        "latest_metrics": latest,
+        "feedback_counts": feedback,
+        "review_metrics": {
+            "reviewed_alerts": reviewed,
+            "reviewed_false_positives": reviewed_false_positive,
+            "reviewed_true_positives": reviewed_true_positive,
+            "review_false_positive_rate": float(reviewed_false_positive / reviewed) if reviewed else None,
+            "review_precision": float(reviewed_true_positive / reviewed) if reviewed else None,
+        },
+    }
 
 
-def record_feedback(alert_id: str, verdict: str, path: Path = DEFAULT_LOG_DIR / "alert_feedback.jsonl", notes: str = "") -> None:
+def record_feedback(alert_id: str, verdict: str, path: Path = DEFAULT_LOG_DIR / "alert_feedback.jsonl", notes: str = "", alerts_path: Path | None = None) -> None:
     if verdict not in {"false_positive", "true_positive", "benign", "malicious"}:
         raise ValueError("verdict must be false_positive, true_positive, benign, or malicious")
+    if not alert_id or len(alert_id) > 128:
+        raise ValueError("alert_id must be a non-empty value of at most 128 characters")
+    source_alerts = alerts_path or (path.parent / "ml_alerts.jsonl")
+    if not source_alerts.is_file():
+        raise ValueError("No alert history exists; feedback must reference a recorded alert")
+    known = False
+    with source_alerts.open("r", encoding="utf-8") as alerts:
+        for line in alerts:
+            try:
+                if json.loads(line).get("alert_id") == alert_id:
+                    known = True
+                    break
+            except json.JSONDecodeError:
+                continue
+    if not known:
+        raise ValueError(f"Unknown alert_id: {alert_id}")
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps({"timestamp": datetime.now(timezone.utc).isoformat(), "alert_id": alert_id, "verdict": verdict, "notes": notes}) + "\n")

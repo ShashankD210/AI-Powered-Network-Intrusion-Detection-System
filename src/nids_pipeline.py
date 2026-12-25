@@ -23,20 +23,27 @@ from typing import Any, Iterable
 
 import joblib
 import numpy as np
+from prometheus_client import Counter, Histogram, start_http_server
 
 LOG_DIR = Path(os.getenv("NIDS_LOG_DIR", Path.home() / ".ai_nids/logs"))
 MODEL_DIR = Path(os.getenv("NIDS_MODEL_DIR", Path.home() / ".ai_nids/models"))
+MODEL_SCHEMA_VERSION = "flow-v1"
 FEATURE_NAMES = [
-    "duration", "src_bytes", "dst_bytes", "land",
-    "wrong_fragment", "urgent", "hot", "num_failed_logins", "logged_in",
-    "num_compromised", "num_root", "num_file_creations", "num_shells",
-    "num_access_files", "count", "srv_count", "serror_rate", "rerror_rate",
-    "same_srv_rate", "diff_srv_rate",
+    "duration", "protocol_type", "src_bytes", "dst_bytes", "src_packets",
+    "dst_packets", "src_port", "dst_port", "count", "srv_count",
+    "serror_rate", "rerror_rate", "same_srv_rate", "diff_srv_rate",
+    "tcp_syn", "tcp_ack", "tcp_rst", "tcp_fin", "service_http", "service_dns",
 ]
 PROTOCOLS = {"tcp": 1, "udp": 2, "icmp": 3, "icmpv6": 3}
 STOP = False
 
 SINKS: "OutputSinks | None" = None
+EVENTS_PROCESSED = Counter("nids_events_processed_total", "Network events processed for inference", ["source"])
+ML_ALERTS = Counter("nids_ml_alerts_total", "Model-positive network alerts emitted", ["severity"])
+SIGNATURE_ALERTS = Counter("nids_signature_alerts_total", "Suricata signature alerts emitted", ["severity"])
+INFERENCE_ERRORS = Counter("nids_inference_errors_total", "Errors during feature extraction or inference")
+INFERENCE_CONFIDENCE = Histogram("nids_inference_confidence", "Confidence of model-positive detections", buckets=(0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99, 1.0))
+INFERENCE_LATENCY = Histogram("nids_inference_seconds", "Feature-to-model inference latency", ["source"], buckets=(0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0))
 
 
 class OutputSinks:
@@ -105,39 +112,58 @@ def _number(value: Any, default: float = 0.0) -> float:
 
 
 def event_to_features(event: dict[str, Any]) -> dict[str, float]:
-    """Normalize Suricata EVE or Zeek conn events into stable model features."""
+    """Map Suricata EVE, Zeek conn.log, or packet-flow records to flow-v1."""
     record = event.get("flow", {}) if isinstance(event.get("flow"), dict) else {}
     src = event.get("src_ip") or event.get("id.orig_h") or event.get("orig_h") or "0.0.0.0"
     dst = event.get("dest_ip") or event.get("dst_ip") or event.get("id.resp_h") or event.get("resp_h") or "0.0.0.0"
     proto = str(event.get("proto") or event.get("protocol") or "").lower()
+    src_port = _number(event.get("src_port", event.get("id.orig_p", event.get("orig_p", 0))))
+    dst_port = _number(event.get("dest_port", event.get("id.resp_p", event.get("resp_p", 0))))
     duration = _number(record.get("age", event.get("duration", event.get("duration_sec", 0))))
     src_bytes = _number(record.get("bytes_toserver", event.get("orig_bytes", event.get("src_bytes", 0))))
     dst_bytes = _number(record.get("bytes_toclient", event.get("resp_bytes", event.get("dst_bytes", 0))))
-    packets = _number(record.get("pkts_toserver", event.get("orig_pkts", 0))) + _number(record.get("pkts_toclient", event.get("resp_pkts", 0)))
+    src_packets = _number(record.get("pkts_toserver", event.get("orig_pkts", event.get("src_packets", 0))))
+    dst_packets = _number(record.get("pkts_toclient", event.get("resp_pkts", event.get("dst_packets", 0))))
+    packets = src_packets + dst_packets
     state = str(event.get("conn_state") or event.get("state") or "").upper()
     service = str(event.get("app_proto") or event.get("service") or "").lower()
+    failed = state in {"S0", "REJ", "RSTO", "RSTR", "SHR"}
+    rejected = state in {"REJ", "RSTO", "RSTR"}
+    tcp = event.get("tcp", {}) if isinstance(event.get("tcp"), dict) else {}
+    raw_flags = tcp.get("tcp_flags", event.get("tcp_flags", event.get("history", "")))
+    flags_text = str(raw_flags).lower()
+    hex_candidate = flags_text[2:] if flags_text.startswith("0x") else flags_text
+    is_hex_flags = bool(hex_candidate) and all(char in "0123456789abcdef" for char in hex_candidate)
+    history_text = "" if is_hex_flags else flags_text
+    try:
+        flags_number = int(str(raw_flags), 16) if isinstance(raw_flags, str) else int(raw_flags)
+    except (TypeError, ValueError):
+        flags_number = 0
+    def has_flag(name: str, mask: int, letter: str) -> float:
+        return float(bool(flags_number & mask) or letter in history_text)
+    http = service in {"http", "https", "http2"} or int(dst_port) in {80, 443, 8000, 8080}
+    dns = service == "dns" or int(dst_port) == 53
     return {
         "duration": duration,
         "protocol_type": float(PROTOCOLS.get(proto, 0)),
         "src_bytes": src_bytes,
         "dst_bytes": dst_bytes,
-        "land": float(src == dst),
-        "wrong_fragment": _number(event.get("wrong_fragment", 0)),
-        "urgent": _number(event.get("urgent", 0)),
-        "hot": float(service in {"http", "https", "dns", "ssh"}),
-        "num_failed_logins": _number(event.get("failed_logins", 0)),
-        "logged_in": float(state in {"SF", "S1", "ESTABLISHED"}),
-        "num_compromised": _number(event.get("num_compromised", 0)),
-        "num_root": _number(event.get("num_root", 0)),
-        "num_file_creations": _number(event.get("num_file_creations", 0)),
-        "num_shells": _number(event.get("num_shells", 0)),
-        "num_access_files": _number(event.get("num_access_files", 0)),
-        "count": packets,
-        "srv_count": packets,
-        "serror_rate": float(state in {"S0", "REJ", "RSTO", "RSTR"}),
-        "rerror_rate": float(state in {"REJ", "RSTO", "RSTR"}),
-        "same_srv_rate": 1.0,
-        "diff_srv_rate": 0.0,
+        "src_packets": src_packets,
+        "dst_packets": dst_packets,
+        "src_port": src_port,
+        "dst_port": dst_port,
+        "count": _number(event.get("count", packets)),
+        "srv_count": _number(event.get("srv_count", packets)),
+        "serror_rate": _number(event.get("serror_rate", float(failed))),
+        "rerror_rate": _number(event.get("rerror_rate", float(rejected))),
+        "same_srv_rate": _number(event.get("same_srv_rate", 1.0)),
+        "diff_srv_rate": _number(event.get("diff_srv_rate", 0.0)),
+        "tcp_syn": has_flag("syn", 0x02, "s"),
+        "tcp_ack": has_flag("ack", 0x10, "a"),
+        "tcp_rst": has_flag("rst", 0x04, "r"),
+        "tcp_fin": has_flag("fin", 0x01, "f"),
+        "service_http": float(http),
+        "service_dns": float(dns),
     }
 
 
@@ -150,9 +176,22 @@ class ModelBundle:
                 f"Trained model artifacts missing: expected {model_path} and {scaler_path}. "
                 "Train with representative labeled traffic before enabling inference."
             )
+        metadata_path = model_dir / "model_metadata.json"
+        if not metadata_path.is_file():
+            raise ValueError("Model metadata is missing; retrain using scripts/train_nids_model.py with labeled flow data")
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        if metadata.get("schema_version") != MODEL_SCHEMA_VERSION:
+            raise ValueError("Model feature schema is incompatible; retrain using the current flow-v1 schema")
+        if metadata.get("training_data_type") != "user_supplied_labeled_flows":
+            raise ValueError("Model was not trained from user-supplied labeled flow data")
         self.model = joblib.load(model_path)
         self.scaler = joblib.load(scaler_path)
-        self.features = list(getattr(self.model, "feature_names_in_", getattr(self.scaler, "feature_names_in_", FEATURE_NAMES)))
+        self.features = list(metadata.get("feature_names", []))
+        if self.features != FEATURE_NAMES:
+            raise ValueError("Model metadata feature names do not match the current flow-v1 schema")
+        scaler_features = list(getattr(self.scaler, "feature_names_in_", self.features))
+        if scaler_features != self.features:
+            raise ValueError("Scaler feature order differs from model metadata")
         self.model_name = type(self.model).__name__
 
     def predict(self, values: dict[str, float]) -> tuple[int, float]:
@@ -183,11 +222,43 @@ def append_jsonl(path: Path, payload: dict[str, Any]) -> None:
 
 
 def infer_event(event: dict[str, Any], bundle: ModelBundle, logger: logging.Logger) -> dict[str, Any] | None:
+    if event.get("event_type") == "alert":
+        EVENTS_PROCESSED.labels("suricata").inc()
+        signature = event.get("alert", {}) if isinstance(event.get("alert"), dict) else {}
+        raw_severity = int(_number(signature.get("severity", 3), 3))
+        severity = {1: "critical", 2: "high", 3: "medium"}.get(raw_severity, "low")
+        alert = {
+            "timestamp": event.get("timestamp") or datetime.now(timezone.utc).isoformat(),
+            "alert_id": f"NIDS-SURICATA-{uuid.uuid4().hex[:12]}",
+            "type": signature.get("category") or signature.get("signature") or "Suricata signature",
+            "severity": severity,
+            "src_ip": event.get("src_ip", "unknown"),
+            "dst_ip": event.get("dest_ip", "unknown"),
+            "dst_port": int(_number(event.get("dest_port", 0))),
+            "protocol": str(event.get("proto", "unknown")).upper(),
+            "confidence": 1.0,
+            "model": "Suricata signature engine",
+            "action": "logged",
+            "source": "suricata_signature",
+        }
+        append_jsonl(LOG_DIR / "ml_alerts.jsonl", alert)
+        SIGNATURE_ALERTS.labels(severity).inc()
+        log_event(logger, logging.WARNING, "signature_alert", alert_id=alert["alert_id"], signature=alert["type"], severity=severity)
+        if SINKS:
+            SINKS.publish("nids.alerts", alert, "nids-alerts")
+        return alert
+
     normalized = normalize_event(event)
+    source = "suricata" if event.get("event_type") == "flow" else "pcap" if event.get("source") == "pcap" else "zeek"
+    EVENTS_PROCESSED.labels(source).inc()
     append_jsonl(LOG_DIR / "features.jsonl", normalized)
     if SINKS:
         SINKS.publish("nids.features", normalized, "nids-features")
-    label, confidence = bundle.predict(normalized["features"])
+    inference_started = time.perf_counter()
+    try:
+        label, confidence = bundle.predict(normalized["features"])
+    finally:
+        INFERENCE_LATENCY.labels(source).observe(time.perf_counter() - inference_started)
     if label != 1:
         return None
     alert = {
@@ -205,6 +276,8 @@ def infer_event(event: dict[str, Any], bundle: ModelBundle, logger: logging.Logg
         "source": event.get("event_type") or event.get("service") or "network_event",
     }
     append_jsonl(LOG_DIR / "ml_alerts.jsonl", alert)
+    ML_ALERTS.labels(alert["severity"]).inc()
+    INFERENCE_CONFIDENCE.observe(confidence)
     log_event(logger, logging.WARNING, "model_alert", alert_id=alert["alert_id"], src_ip=alert["src_ip"], dst_ip=alert["dst_ip"], confidence=alert["confidence"])
     if SINKS:
         SINKS.publish("nids.alerts", alert, "nids-alerts")
@@ -255,6 +328,7 @@ def follow_file(path: Path, parser: Any, bundle: ModelBundle, logger: logging.Lo
             try:
                 infer_event(event, bundle, logger)
             except Exception as exc:
+                INFERENCE_ERRORS.inc()
                 log_event(logger, logging.ERROR, "inference_error", error=str(exc))
     except FileNotFoundError:
         while not STOP and not path.exists():
@@ -332,12 +406,13 @@ def run_pcap(interface: str, bundle: ModelBundle, logger: logging.Logger) -> Non
         flow = flows[key]
         flow[f"{direction}_bytes"] += len(packet)
         flow[f"{direction}_pkts"] += 1
-        flow.update({"id.orig_h": key[0], "id.resp_h": key[2], "id.resp_p": key[3], "proto": proto, "duration": max(0, time.time() - flow["start"]), "conn_state": "SF"})
+        flow.update({"id.orig_h": key[0], "id.resp_h": key[2], "id.resp_p": key[3], "proto": proto, "duration": max(0, time.time() - flow["start"]), "conn_state": "SF", "source": "pcap"})
         packet_count = flow["orig_pkts"] + flow["resp_pkts"]
         if packet_count >= 10 and packet_count % 10 == 0:
             try:
                 infer_event(flow, bundle, logger)
             except Exception as exc:
+                INFERENCE_ERRORS.inc()
                 log_event(logger, logging.ERROR, "packet_inference_error", error=str(exc))
     log_event(logger, logging.INFO, "packet_capture_started", interface=interface)
     sniff(iface=interface, prn=handle, store=False, stop_filter=lambda _: STOP)
@@ -351,6 +426,11 @@ def main() -> int:
     parser.add_argument("--model-dir", type=Path, default=MODEL_DIR)
     args = parser.parse_args()
     logger = configure_logging()
+    metrics_port = int(os.getenv("NIDS_METRICS_PORT", "0"))
+    if metrics_port > 0:
+        metrics_host = os.getenv("NIDS_METRICS_HOST", "127.0.0.1")
+        start_http_server(metrics_port, addr=metrics_host)
+        log_event(logger, logging.INFO, "metrics_server_started", host=metrics_host, port=metrics_port)
     global SINKS
     SINKS = OutputSinks()
     try:

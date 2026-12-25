@@ -5,3 +5,7 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets: ["api:27000"]
+  - job_name: ai-nids-inference
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["inference:9101"]
