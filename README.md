@@ -410,16 +410,16 @@ MIT
 
 ## Real event ingestion and ML inference
 
-The ML engine no longer creates randomized alerts. It reads Suricata EVE flow/alert JSON and Zeek connection logs (JSON or TSV), normalizes events into the training feature schema, applies the saved scaler and Random Forest model, and writes model-positive alerts to `~/.ai_nids/logs/ml_alerts.jsonl`. Optional Scapy packet capture is available with `NIDS_CAPTURE_INTERFACE`; it requires packet-capture privileges.
+The legacy randomized alert generator has been removed from `ai_nids.sh start`. The inference worker now consumes Suricata EVE flow/alert records and Zeek `conn.log` JSON/TSV records, maps them into a versioned 20-feature `flow-v1` schema, applies the saved scaler and Random Forest, and writes detections to `NIDS_LOG_DIR/ml_alerts.jsonl`. Suricata signature alerts are preserved as signature detections and are not passed through the ML classifier. Optional direct Scapy packet capture remains available through `src/nids_pipeline.py --interface` and requires packet-capture privileges.
 
-Train and evaluate with **representative, labeled traffic** before using alerts operationally:
+**Train from labeled sensor-derived flows before starting inference.** The CSV must contain the 20 `flow-v1` feature columns (see `src/nids_pipeline.py:FEATURE_NAMES`) and `true_label` (0=benign, 1=malicious), with at least five examples per class:
 
 ```bash
-python src/nids_evaluation.py --dataset /path/to/labeled-flows.csv
+python scripts/train_nids_model.py --dataset /path/to/labeled-flows.csv --model-dir ./models
+python src/nids_evaluation.py --dataset /path/to/held-out-labeled-flows.csv --model-dir ./models
 ```
 
-The CSV must contain the model feature columns and `true_label` (0=benign, 1=malicious). Evaluation records accuracy, precision, recall, F1, confusion counts, false-positive rate and ROC AUC when available. The API exposes `GET /evaluation` and `POST /alerts/{alert_id}/feedback`; analysts can record false-positive/true-positive reviews. Current repository training data generation is synthetic and must not be treated as production validation.
-
+Training writes `rf_model.pkl`, `scaler.pkl`, and `model_metadata.json`. The inference worker rejects legacy models without matching `flow-v1` metadata; retrain using real labeled flows rather than using the old synthetic NSL-KDD-style demo trainer. Evaluation records accuracy, precision, recall, F1, confusion counts, false-positive rate and ROC AUC. Analyst feedback is accepted only for an alert ID already present in the alert log; `GET /evaluation` reports both offline metrics and reviewed-alert false-positive/precision rates.
 ## API authentication and roles
 
 Protected API routes require a bearer token. Configure a JSON token-to-role map in `NIDS_API_TOKENS` (or a single admin token with `NIDS_API_TOKEN`). Roles are:
@@ -438,9 +438,12 @@ The API fails closed with HTTP 503 if no token is configured. `NIDS_API_AUTH_DIS
 Copy `.env.compose.example` to `.env`, replace every example token with a unique high-entropy value, then run:
 
 ```bash
+# Train first and place versioned model artifacts in ./models.
+mkdir -p models sensor-logs/suricata sensor-logs/zeek
+python scripts/train_nids_model.py --dataset /path/to/labeled-flows.csv --model-dir ./models
 docker compose up -d --build
 docker compose --profile sensors up -d
 docker compose --profile observability up -d
 ```
 
-The Compose file provisions Kafka (single-node KRaft), Elasticsearch, the API, optional Suricata/Zeek sensors, Fluent Bit log forwarding, Prometheus and Grafana. Sensor capture uses host networking and elevated packet-capture capabilities; enable the `sensors` profile only on a host/interface you are authorized to monitor. The bundled Elasticsearch security-disabled configuration is for local development only, not internet-facing deployment. Prometheus is at localhost:9090 and Grafana at localhost:3000 when the observability profile is enabled.
+The Compose file provisions Kafka (single-node KRaft), Elasticsearch, the API, optional Suricata/Zeek sensors **and the inference worker**, Fluent Bit log forwarding, Prometheus and Grafana. The worker reads both sensor log mounts, publishes features/alerts to Kafka and Elasticsearch, and exposes inference counters on port 9101 for Prometheus. Grafana is preconfigured with the Prometheus data source. Sensor capture uses host networking and elevated packet-capture capabilities; enable the `sensors` profile only on a host/interface you are authorized to monitor. The bundled Elasticsearch security-disabled configuration is for local development only, not internet-facing deployment. Prometheus is at localhost:9090 and Grafana at localhost:3000 when the observability profile is enabled. The standalone shell launcher also uses the same inference pipeline; configure `NIDS_SURICATA_EVE` and optionally `NIDS_ZEEK_CONN_LOG` for your host sensor log paths.
