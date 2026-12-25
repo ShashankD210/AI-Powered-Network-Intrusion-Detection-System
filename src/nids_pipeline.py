@@ -223,6 +223,7 @@ def append_jsonl(path: Path, payload: dict[str, Any]) -> None:
 
 def infer_event(event: dict[str, Any], bundle: ModelBundle, logger: logging.Logger) -> dict[str, Any] | None:
     if event.get("event_type") == "alert":
+        EVENTS_PROCESSED.labels("suricata").inc()
         signature = event.get("alert", {}) if isinstance(event.get("alert"), dict) else {}
         raw_severity = int(_number(signature.get("severity", 3), 3))
         severity = {1: "critical", 2: "high", 3: "medium"}.get(raw_severity, "low")
