@@ -53,7 +53,20 @@ else
 fi
 
 if [[ -f "$ENV_FILE" ]]; then
-  CHECK_LABEL="API role tokens (unique, >=32 chars, non-placeholder)"
+  CHECK_LABEL="Environment file permissions (no group/other access)"
+  if python3 - "$ENV_FILE" <<'PY'
+import pathlib, stat, sys
+path = pathlib.Path(sys.argv[1])
+if path.is_symlink():
+    raise SystemExit("environment file must not be a symlink")
+mode = stat.S_IMODE(path.stat().st_mode)
+if mode & 0o077:
+    raise SystemExit(f"{path} permissions are {mode:04o}; run chmod 600 {path}")
+PY
+  then printf 'PASS  %s\n' "$CHECK_LABEL"
+  else printf 'FAIL  %s\n' "$CHECK_LABEL"; failures=$((failures + 1)); fi
+
+  CHECK_LABEL="API role tokens and exact CORS origins"
   if python3 - "$ENV_FILE" <<'PY'
 import json, sys
 path = sys.argv[1]
@@ -74,6 +87,9 @@ if not isinstance(tokens, dict) or set(tokens.values()) != roles:
 keys = list(tokens)
 if len(set(keys)) != 4 or any(len(k) < 32 or "replace" in k.lower() for k in keys):
     raise SystemExit("each role needs a unique high-entropy token of at least 32 characters")
+origins = [item.strip() for item in values.get("NIDS_CORS_ORIGINS", "").split(",") if item.strip()]
+if not origins or any("*" in origin or origin.lower() == "null" for origin in origins):
+    raise SystemExit("NIDS_CORS_ORIGINS must contain explicit origins and must not allow wildcards or null")
 PY
   then printf 'PASS  %s\n' "$CHECK_LABEL"
   else printf 'FAIL  %s\n' "$CHECK_LABEL"; failures=$((failures + 1)); fi
