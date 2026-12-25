@@ -55,7 +55,10 @@ A modular NIDS stack combining signature-based detection (Suricata, Zeek) with m
 
 ### Using Make (recommended)
 
+Set an API admin token before starting the protected API:
+
 ```bash
+export NIDS_API_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
 make install
 ```
 
@@ -75,10 +78,11 @@ pip install -r config/requirements.txt
 ### Option 1: Make
 
 ```bash
+export NIDS_API_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
 make run
 ```
 
-API runs on `http://127.0.0.1:27000` (loopback only by default). Set HOST=0.0.0.0 only behind a properly secured reverse proxy/firewall.
+API runs on `http://127.0.0.1:27000` (loopback only by default). Protected requests must include `Authorization: Bearer $NIDS_API_TOKEN`. Set HOST=0.0.0.0 only behind a properly secured reverse proxy/firewall.
 
 ### Option 2: Direct uvicorn
 
