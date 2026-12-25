@@ -35,6 +35,45 @@ FEATURE_NAMES = [
 PROTOCOLS = {"tcp": 1, "udp": 2, "icmp": 3, "icmpv6": 3}
 STOP = False
 
+SINKS: "OutputSinks | None" = None
+
+
+class OutputSinks:
+    """Best-effort Kafka and Elasticsearch sinks; JSONL remains the local source of truth."""
+    def __init__(self) -> None:
+        self.kafka = None
+        self.elasticsearch = None
+        broker = os.getenv("KAFKA_BROKER")
+        if broker:
+            try:
+                from kafka import KafkaProducer
+                self.kafka = KafkaProducer(
+                    bootstrap_servers=broker.split(","),
+                    value_serializer=lambda value: json.dumps(value, default=str).encode("utf-8"),
+                    retries=3,
+                )
+            except Exception:
+                self.kafka = None
+        es_url = os.getenv("ELASTICSEARCH_URL")
+        if es_url:
+            try:
+                from elasticsearch import Elasticsearch
+                self.elasticsearch = Elasticsearch(es_url, request_timeout=2)
+            except Exception:
+                self.elasticsearch = None
+
+    def publish(self, topic: str, payload: dict[str, Any], index: str) -> None:
+        if self.kafka:
+            try:
+                self.kafka.send(topic, payload)
+            except Exception:
+                pass
+        if self.elasticsearch:
+            try:
+                self.elasticsearch.index(index=index, document=payload)
+            except Exception:
+                pass
+
 
 def configure_logging() -> logging.Logger:
     LOG_DIR.mkdir(parents=True, exist_ok=True)
@@ -145,6 +184,8 @@ def append_jsonl(path: Path, payload: dict[str, Any]) -> None:
 def infer_event(event: dict[str, Any], bundle: ModelBundle, logger: logging.Logger) -> dict[str, Any] | None:
     normalized = normalize_event(event)
     append_jsonl(LOG_DIR / "features.jsonl", normalized)
+    if SINKS:
+        SINKS.publish("nids.features", normalized, "nids-features")
     label, confidence = bundle.predict(normalized["features"])
     if label != 1:
         return None
@@ -164,6 +205,8 @@ def infer_event(event: dict[str, Any], bundle: ModelBundle, logger: logging.Logg
     }
     append_jsonl(LOG_DIR / "ml_alerts.jsonl", alert)
     log_event(logger, logging.WARNING, "model_alert", alert_id=alert["alert_id"], src_ip=alert["src_ip"], dst_ip=alert["dst_ip"], confidence=alert["confidence"])
+    if SINKS:
+        SINKS.publish("nids.alerts", alert, "nids-alerts")
     return alert
 
 
@@ -276,6 +319,8 @@ def main() -> int:
     parser.add_argument("--model-dir", type=Path, default=MODEL_DIR)
     args = parser.parse_args()
     logger = configure_logging()
+    global SINKS
+    SINKS = OutputSinks()
     try:
         bundle = ModelBundle(args.model_dir)
     except Exception as exc:
