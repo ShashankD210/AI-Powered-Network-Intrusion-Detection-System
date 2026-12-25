@@ -32,7 +32,7 @@ To validate a labeled CSV before training:
 bash scripts/deploy_preflight.sh --dataset /secure/path/train-flows.csv --interface "$NIDS_INTERFACE" --model-dir "$NIDS_MODEL_PATH"
 ```
 
-The preflight checks Docker/Compose availability, the selected host interface, role-token structure, required model artifacts, optional CSV schema/class counts, and Compose interpolation. It never starts containers, changes host settings, or captures packets. It checks column presence and minimum label counts, not data provenance or label correctness.
+The preflight checks Docker/Compose availability, the selected host interface, environment-file permissions (rejecting symlinks and group/other access), four unique role tokens, explicit non-wildcard CORS origins, required model artifacts, optional CSV schema/class counts, and Compose interpolation. Keep `.env` readable only by its owner (`chmod 600 .env`). It never starts containers, changes host settings, or captures packets. It checks column presence and minimum label counts, not data provenance or label correctness.
 
 ## 2. Prepare representative data and evaluate honestly
 
