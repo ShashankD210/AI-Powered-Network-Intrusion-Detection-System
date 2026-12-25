@@ -1305,3 +1305,28 @@ async def request_metrics(request, call_next):
 @app.get("/metrics", include_in_schema=False)
 async def metrics():
     return PlainTextResponse(generate_latest().decode("utf-8"), media_type=CONTENT_TYPE_LATEST)
+
+
+try:
+    from .nids_evaluation import read_evaluation_summary, record_feedback
+except ImportError:
+    from nids_evaluation import read_evaluation_summary, record_feedback
+
+
+class AlertFeedbackRequest(BaseModel):
+    verdict: str = Field(description="false_positive, true_positive, benign, or malicious")
+    notes: str = Field(default="", max_length=2000)
+
+
+@app.post("/alerts/{alert_id}/feedback", response_model=NIDSResponse, tags=["alerts"])
+async def submit_alert_feedback(alert_id: str, req: AlertFeedbackRequest):
+    try:
+        record_feedback(alert_id, req.verdict, notes=req.notes)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return NIDSResponse(success=True, message="Alert feedback recorded", data={"alert_id": alert_id, "verdict": req.verdict})
+
+
+@app.get("/evaluation", tags=["alerts"])
+async def evaluation_summary():
+    return read_evaluation_summary(LOG_DIR)
