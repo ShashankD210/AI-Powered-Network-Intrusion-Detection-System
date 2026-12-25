@@ -131,3 +131,51 @@ def test_zeek_conn_fixture_reaches_feature_to_model_inference(monkeypatch, tmp_p
     assert alert is not None
     assert alert["source"] == "zeek"
     assert alert["confidence"] == 0.91
+
+
+def test_declared_zeek_source_is_preserved_for_alerts(monkeypatch, tmp_path):
+    import src.nids_pipeline as pipeline
+
+    class PositiveModel:
+        model_name = "FixtureModel"
+        def predict(self, features):
+            return 1, 0.95
+
+    monkeypatch.setattr(pipeline, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(pipeline, "SINKS", None)
+    event = {
+        "source": "zeek",
+        "id.orig_h": "10.0.0.5",
+        "id.resp_h": "192.0.2.10",
+        "id.resp_p": 443,
+        "proto": "tcp",
+        "orig_bytes": 100,
+        "resp_bytes": 50,
+    }
+    alert = pipeline.infer_event(event, PositiveModel(), logging.getLogger("test"))
+    assert alert is not None
+    assert alert["source"] == "zeek"
+
+
+def test_packet_capture_source_is_preserved_for_alerts(monkeypatch, tmp_path):
+    import src.nids_pipeline as pipeline
+
+    class PositiveModel:
+        model_name = "FixtureModel"
+        def predict(self, features):
+            return 1, 0.95
+
+    monkeypatch.setattr(pipeline, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(pipeline, "SINKS", None)
+    event = {
+        "source": "pcap",
+        "id.orig_h": "10.0.0.5",
+        "id.resp_h": "192.0.2.10",
+        "id.resp_p": 443,
+        "proto": "tcp",
+        "orig_bytes": 100,
+        "resp_bytes": 50,
+    }
+    alert = pipeline.infer_event(event, PositiveModel(), logging.getLogger("test"))
+    assert alert is not None
+    assert alert["source"] == "pcap"
