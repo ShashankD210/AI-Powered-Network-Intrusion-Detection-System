@@ -22,6 +22,10 @@ def test_labeled_flow_training_produces_loadable_versioned_model(tmp_path):
 
     evaluation = evaluate_csv(dataset, tmp_path / "models")
     assert "false_positive_rate" in evaluation
+    assert "false_negative_rate" in evaluation
+    assert evaluation["benign_support"] + evaluation["malicious_support"] == evaluation["samples"]
+    assert "false_negative_rate" in metrics
+    assert metrics["benign_test_samples"] + metrics["malicious_test_samples"] == metrics["test_samples"]
     assert "roc_auc" in evaluation
 
     bundle = ModelBundle(tmp_path / "models")

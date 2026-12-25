@@ -53,7 +53,7 @@ python -m src.nids_evaluation \
   --output ./evaluation/holdout-results.jsonl
 ```
 
-Record the dataset provenance, collection window, label source, class balance, feature extraction version, model metadata, and exact holdout definition alongside the metrics. Report at least TP, FP, TN, FN, false-positive rate (FP/(FP+TN)), false-negative rate (FN/(FN+TP)), precision, recall, F1, and sample counts. The evaluation command reports confusion counts and FPR; calculate FNR from its FN and TP counts. Never present fixture tests, the trainer's internal split, or reviewed-alert feedback as a substitute for independent holdout results.
+Record the dataset provenance, collection window, label source, class balance, feature extraction version, model metadata, and exact holdout definition alongside the metrics. Report at least TP, FP, TN, FN, false-positive rate (FP/(FP+TN)), false-negative rate (FN/(FN+TP)), precision, recall, F1, and sample counts. The training and evaluation commands report confusion counts, class support, FPR, and FNR directly. A rate is `null` when its denominator class is absent (for example, FNR when the holdout contains no malicious samples); such a dataset is not sufficient to claim that rate. Never present fixture tests, the trainer's internal split, or reviewed-alert feedback as a substitute for independent holdout results.
 
 ## 3. Start and verify the development Compose stack
 

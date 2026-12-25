@@ -48,9 +48,12 @@ def evaluate_csv(dataset: Path, model_dir: Path = DEFAULT_MODEL_DIR) -> dict[str
     missing = sorted(set(features) - set(frame.columns))
     if missing:
         raise ValueError(f"Dataset is missing model features: {missing}")
-    y_true = frame["true_label"].astype(int).to_numpy()
-    if not set(np.unique(y_true)).issubset({0, 1}):
-        raise ValueError("true_label values must be binary 0 or 1")
+    if frame.empty:
+        raise ValueError("Evaluation dataset must contain at least one labeled flow")
+    raw_labels = frame["true_label"]
+    if raw_labels.isna().any() or not set(np.unique(raw_labels)).issubset({0, 1}):
+        raise ValueError("true_label values must be non-null binary values 0 or 1")
+    y_true = raw_labels.astype(int).to_numpy()
     x = scaler.transform(frame[features])
     y_pred = model.predict(x).astype(int)
     tn, fp, fn, tp = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()
@@ -67,7 +70,10 @@ def evaluate_csv(dataset: Path, model_dir: Path = DEFAULT_MODEL_DIR) -> dict[str
         "false_positive": int(fp),
         "true_negative": int(tn),
         "false_negative": int(fn),
-        "false_positive_rate": float(fp / (fp + tn)) if fp + tn else 0.0,
+        "false_positive_rate": float(fp / (fp + tn)) if fp + tn else None,
+        "false_negative_rate": float(fn / (fn + tp)) if fn + tp else None,
+        "benign_support": int(tn + fp),
+        "malicious_support": int(tp + fn),
     }
     if hasattr(model, "predict_proba") and len(np.unique(y_true)) == 2:
         result["roc_auc"] = float(roc_auc_score(y_true, model.predict_proba(x)[:, 1]))
