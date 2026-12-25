@@ -715,7 +715,8 @@ shift || true
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -i|--interface) export NIDS_INTERFACE="$2"; shift 2 ;;
-        -m|--mode)      export NIDS_MODE="$2";      shift 2 ;;\n        --dataset)      export NIDS_TRAINING_DATASET="$2"; shift 2 ;;
+        -m|--mode)      export NIDS_MODE="$2";      shift 2 ;;
+        --dataset)      export NIDS_TRAINING_DATASET="$2"; shift 2 ;;
         -v|--verbose)   set -x; shift ;;
         -h|--help)      usage ;;
         *) shift ;;
