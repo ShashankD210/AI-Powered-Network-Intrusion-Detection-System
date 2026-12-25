@@ -58,7 +58,7 @@ services:
     ports: ["127.0.0.1:27000:27000"]
     volumes:
       - nids_logs:/var/log/nids
-      - ./models:/models:ro
+      - ${NIDS_MODEL_PATH:-./models}:/models:ro
       - ./sensor-logs/suricata:/sensor-logs/suricata:ro
       - ./sensor-logs/zeek:/sensor-logs/zeek:ro
     depends_on:
