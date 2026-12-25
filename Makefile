@@ -17,7 +17,7 @@ all: install
 
 $(VENV)/bin/python:
 	@if [ -z "$(PYTHON_BIN)" ]; then \
-		echo "Error: python3 not found. Please install Python 3.8+ or provide a compatible interpreter (pyenv recommended)."; \
+		echo "Error: python3 not found. Please install Python 3.10+ or provide a compatible interpreter (pyenv recommended)."; \
 		exit 1; \
 	fi
 	@if [ ! -d "$(VENV)" ]; then \
