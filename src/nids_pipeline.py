@@ -23,6 +23,7 @@ from typing import Any, Iterable
 
 import joblib
 import numpy as np
+from prometheus_client import Counter, Histogram, start_http_server
 
 LOG_DIR = Path(os.getenv("NIDS_LOG_DIR", Path.home() / ".ai_nids/logs"))
 MODEL_DIR = Path(os.getenv("NIDS_MODEL_DIR", Path.home() / ".ai_nids/models"))
@@ -37,6 +38,10 @@ PROTOCOLS = {"tcp": 1, "udp": 2, "icmp": 3, "icmpv6": 3}
 STOP = False
 
 SINKS: "OutputSinks | None" = None
+EVENTS_PROCESSED = Counter("nids_events_processed_total", "Network events processed for inference", ["source"])
+ML_ALERTS = Counter("nids_ml_alerts_total", "Model-positive network alerts emitted", ["severity"])
+INFERENCE_ERRORS = Counter("nids_inference_errors_total", "Errors during feature extraction or inference")
+INFERENCE_CONFIDENCE = Histogram("nids_inference_confidence", "Confidence of model-positive detections", buckets=(0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99, 1.0))
 
 
 class OutputSinks:
@@ -184,6 +189,8 @@ def append_jsonl(path: Path, payload: dict[str, Any]) -> None:
 
 def infer_event(event: dict[str, Any], bundle: ModelBundle, logger: logging.Logger) -> dict[str, Any] | None:
     normalized = normalize_event(event)
+    source = "suricata" if event.get("event_type") == "flow" else "pcap" if event.get("source") == "pcap" else "zeek"
+    EVENTS_PROCESSED.labels(source).inc()
     append_jsonl(LOG_DIR / "features.jsonl", normalized)
     if SINKS:
         SINKS.publish("nids.features", normalized, "nids-features")
@@ -205,6 +212,8 @@ def infer_event(event: dict[str, Any], bundle: ModelBundle, logger: logging.Logg
         "source": event.get("event_type") or event.get("service") or "network_event",
     }
     append_jsonl(LOG_DIR / "ml_alerts.jsonl", alert)
+    ML_ALERTS.labels(alert["severity"]).inc()
+    INFERENCE_CONFIDENCE.observe(confidence)
     log_event(logger, logging.WARNING, "model_alert", alert_id=alert["alert_id"], src_ip=alert["src_ip"], dst_ip=alert["dst_ip"], confidence=alert["confidence"])
     if SINKS:
         SINKS.publish("nids.alerts", alert, "nids-alerts")
@@ -255,6 +264,7 @@ def follow_file(path: Path, parser: Any, bundle: ModelBundle, logger: logging.Lo
             try:
                 infer_event(event, bundle, logger)
             except Exception as exc:
+                INFERENCE_ERRORS.inc()
                 log_event(logger, logging.ERROR, "inference_error", error=str(exc))
     except FileNotFoundError:
         while not STOP and not path.exists():
@@ -332,12 +342,13 @@ def run_pcap(interface: str, bundle: ModelBundle, logger: logging.Logger) -> Non
         flow = flows[key]
         flow[f"{direction}_bytes"] += len(packet)
         flow[f"{direction}_pkts"] += 1
-        flow.update({"id.orig_h": key[0], "id.resp_h": key[2], "id.resp_p": key[3], "proto": proto, "duration": max(0, time.time() - flow["start"]), "conn_state": "SF"})
+        flow.update({"id.orig_h": key[0], "id.resp_h": key[2], "id.resp_p": key[3], "proto": proto, "duration": max(0, time.time() - flow["start"]), "conn_state": "SF", "source": "pcap"})
         packet_count = flow["orig_pkts"] + flow["resp_pkts"]
         if packet_count >= 10 and packet_count % 10 == 0:
             try:
                 infer_event(flow, bundle, logger)
             except Exception as exc:
+                INFERENCE_ERRORS.inc()
                 log_event(logger, logging.ERROR, "packet_inference_error", error=str(exc))
     log_event(logger, logging.INFO, "packet_capture_started", interface=interface)
     sniff(iface=interface, prn=handle, store=False, stop_filter=lambda _: STOP)
@@ -351,6 +362,11 @@ def main() -> int:
     parser.add_argument("--model-dir", type=Path, default=MODEL_DIR)
     args = parser.parse_args()
     logger = configure_logging()
+    metrics_port = int(os.getenv("NIDS_METRICS_PORT", "0"))
+    if metrics_port > 0:
+        metrics_host = os.getenv("NIDS_METRICS_HOST", "127.0.0.1")
+        start_http_server(metrics_port, addr=metrics_host)
+        log_event(logger, logging.INFO, "metrics_server_started", host=metrics_host, port=metrics_port)
     global SINKS
     SINKS = OutputSinks()
     try:
