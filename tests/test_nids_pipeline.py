@@ -20,7 +20,7 @@ def test_suricata_eve_flow_maps_to_features():
     assert features["protocol_type"] == 1
     assert features["src_bytes"] == 1200
     assert features["dst_bytes"] == 800
-    assert features["count"] == 14\n    assert features["src_packets"] == 8\n    assert features["dst_packets"] == 6\n    assert features["dst_port"] == 0
+    assert features["count"] == 14\n    assert features["src_packets"] == 8\n    assert features["dst_packets"] == 6\n    assert features["dst_port"] == 443
 
 
 def test_zeek_conn_event_maps_to_features():
