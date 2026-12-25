@@ -201,7 +201,7 @@ def infer_event(event: dict[str, Any], bundle: ModelBundle, logger: logging.Logg
         "confidence": round(confidence, 5),
         "model": bundle.model_name,
         "action": "logged",
-        "source": event.get("event_type") or event.get("event_type") or "network_event",
+        "source": event.get("event_type") or event.get("service") or "network_event",
     }
     append_jsonl(LOG_DIR / "ml_alerts.jsonl", alert)
     log_event(logger, logging.WARNING, "model_alert", alert_id=alert["alert_id"], src_ip=alert["src_ip"], dst_ip=alert["dst_ip"], confidence=alert["confidence"])
@@ -246,38 +246,59 @@ def iter_zeek_json(path: Path) -> Iterable[dict[str, Any]]:
 
 
 def follow_file(path: Path, parser: Any, bundle: ModelBundle, logger: logging.Logger) -> None:
-    while not STOP:
-        if not path.exists():
-            time.sleep(1)
-            continue
+    # Process existing records once, then tail newly appended records.
+    try:
         for event in parser(path):
             if STOP:
-                break
+                return
             try:
                 infer_event(event, bundle, logger)
             except Exception as exc:
                 log_event(logger, logging.ERROR, "inference_error", error=str(exc))
-        # Tail only new records on subsequent iterations.
-        with path.open("r", encoding="utf-8", errors="replace") as handle:
-            handle.seek(0, os.SEEK_END)
-            position = handle.tell()
-        while not STOP:
-            try:
-                with path.open("r", encoding="utf-8", errors="replace") as handle:
-                    handle.seek(position)
-                    line = handle.readline()
-                    if not line:
-                        time.sleep(0.25)
-                        continue
-                    position = handle.tell()
-                try:
-                    event = json.loads(line)
-                    if event.get("event_type") in {"flow", "alert"}:
-                        infer_event(event, bundle, logger)
-                except json.JSONDecodeError:
+    except FileNotFoundError:
+        pass
+
+    zeek_fields: list[str] = []
+    if parser is iter_zeek_json and path.exists():
+        with path.open("r", encoding="utf-8", errors="replace") as source:
+            for header in source:
+                if header.startswith("#fields"):
+                    zeek_fields = header.rstrip("\\n").split("\\t")[1:]
+    while not STOP:
+        try:
+            with path.open("r", encoding="utf-8", errors="replace") as handle:
+                handle.seek(0, os.SEEK_END)
+                position = handle.tell()
+            break
+        except FileNotFoundError:
+            time.sleep(1)
+    while not STOP:
+        try:
+            with path.open("r", encoding="utf-8", errors="replace") as handle:
+                handle.seek(position)
+                line = handle.readline()
+                if not line:
+                    time.sleep(0.25)
                     continue
-            except FileNotFoundError:
-                break
+                position = handle.tell()
+            if parser is iter_zeek_json and line.startswith("#fields"):
+                zeek_fields = line.rstrip("\\n").split("\\t")[1:]
+                continue
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                values = line.rstrip("\\n").split("\\t")
+                if not zeek_fields or len(values) != len(zeek_fields):
+                    continue
+                event = {key: (None if value == "-" else value) for key, value in zip(zeek_fields, values)}
+            if parser is iter_suricata and event.get("event_type") not in {"flow", "alert"}:
+                continue
+            try:
+                infer_event(event, bundle, logger)
+            except Exception as exc:
+                log_event(logger, logging.ERROR, "inference_error", error=str(exc))
+        except FileNotFoundError:
+            time.sleep(1)
 
 
 def run_pcap(interface: str, bundle: ModelBundle, logger: logging.Logger) -> None:
