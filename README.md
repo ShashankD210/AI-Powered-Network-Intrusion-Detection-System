@@ -194,7 +194,10 @@ Once the server is running, endpoints are available under `http://localhost:2700
 | `POST` | `/start/ml-engine` | Start ML inference engine |
 | `POST` | `/stop/{component}` | Stop single component |
 | `GET` | `/alerts` | Recent alerts (filterable) |
-| `GET` | `/alerts/stats` | Alert statistics |\n| `POST` | `/alerts/{alert_id}/feedback` | Record analyst verdict / false-positive review |\n| `GET` | `/evaluation` | Latest evaluation and feedback summary |\n| `GET` | `/metrics` | Prometheus metrics (unauthenticated scrape endpoint) |
+| `GET` | `/alerts/stats` | Alert statistics |
+| `POST` | `/alerts/{alert_id}/feedback` | Record analyst verdict / false-positive review |
+| `GET` | `/evaluation` | Latest evaluation and feedback summary |
+| `GET` | `/metrics` | Prometheus metrics (unauthenticated scrape endpoint) |
 | `GET` | `/alerts/stream` | Live alert stream (SSE) |
 | `GET` | `/config` | All config files as JSON |
 | `GET` | `/config/env` | `.env` variables |
