@@ -15,8 +15,10 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install test dependencies
-        run: python -m pip install pytest numpy joblib scikit-learn fastapi prometheus-client
+        run: python -m pip install pytest numpy joblib scikit-learn fastapi prometheus-client pyyaml
       - name: Compile Python sources
         run: python -m compileall -q src scripts
+      - name: Validate Compose and observability YAML
+        run: python -c "import yaml; [yaml.safe_load(open(p)) for p in ['docker-compose.yml', 'observability/prometheus.yml', 'observability/grafana-datasource.yml']]"
       - name: Run unit and event-ingestion tests
         run: python -m pytest -q
