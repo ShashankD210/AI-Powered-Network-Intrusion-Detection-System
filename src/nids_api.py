@@ -1286,8 +1286,9 @@ async def root():
 @app.middleware("http")
 async def request_metrics(request, call_next):
     response = await call_next(request)
-    HTTP_REQUESTS.labels(request.method, request.url.path, str(response.status_code)).inc()
-    logging.getLogger("nids.api").info(json.dumps({"event": "http_request", "method": request.method, "path": request.url.path, "status_code": response.status_code, "timestamp": _utcnow()}))
+    route_path = getattr(request.scope.get("route"), "path", request.url.path)
+    HTTP_REQUESTS.labels(request.method, route_path, str(response.status_code)).inc()
+    logging.getLogger("nids.api").info(json.dumps({"event": "http_request", "method": request.method, "path": route_path, "status_code": response.status_code, "timestamp": _utcnow()}))
     return response
 
 
