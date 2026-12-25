@@ -179,15 +179,27 @@ def iter_suricata(path: Path) -> Iterable[dict[str, Any]]:
 
 
 def iter_zeek_json(path: Path) -> Iterable[dict[str, Any]]:
+    """Read Zeek JSON logs and tab-separated logs with #fields headers."""
+    fields: list[str] = []
     with path.open(encoding="utf-8", errors="replace") as handle:
-        for line in handle:
-            line = line.strip()
-            if not line or line.startswith("#"):
+        for raw in handle:
+            line = raw.rstrip("\n")
+            if not line:
+                continue
+            if line.startswith("#fields"):
+                fields = line.split("\t")[1:]
+                continue
+            if line.startswith("#") or line.startswith("@"):
                 continue
             try:
                 yield json.loads(line)
-            except json.JSONDecodeError:
                 continue
+            except json.JSONDecodeError:
+                pass
+            if fields:
+                values = line.split("\t")
+                if len(values) == len(fields):
+                    yield {key: (None if value == "-" else value) for key, value in zip(fields, values)}
 
 
 def follow_file(path: Path, parser: Any, bundle: ModelBundle, logger: logging.Logger) -> None:
@@ -246,7 +258,8 @@ def run_pcap(interface: str, bundle: ModelBundle, logger: logging.Logger) -> Non
         flow[f"{direction}_bytes"] += len(packet)
         flow[f"{direction}_pkts"] += 1
         flow.update({"id.orig_h": key[0], "id.resp_h": key[2], "id.resp_p": key[3], "proto": proto, "duration": max(0, time.time() - flow["start"]), "conn_state": "SF"})
-        if sum(flow["orig_pkts"] for _ in [0]) + flow["resp_pkts"] >= 1:
+        packet_count = flow["orig_pkts"] + flow["resp_pkts"]
+        if packet_count >= 10 and packet_count % 10 == 0:
             try:
                 infer_event(flow, bundle, logger)
             except Exception as exc:
