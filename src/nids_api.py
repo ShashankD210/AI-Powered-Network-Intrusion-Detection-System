@@ -1283,17 +1283,6 @@ async def root():
 # ──────────────────────────────────────────────────────────────
 # ENTRY POINT
 # ──────────────────────────────────────────────────────────────
-if __name__ == "__main__":
-    import uvicorn
-    uvicorn.run(
-        app,
-        host=os.getenv("NIDS_API_HOST", "127.0.0.1"),
-        port=int(os.getenv("NIDS_API_PORT", "27000")),
-        reload=True,
-        log_level="info",
-    )
-
-
 @app.middleware("http")
 async def request_metrics(request, call_next):
     response = await call_next(request)
@@ -1330,3 +1319,14 @@ async def submit_alert_feedback(alert_id: str, req: AlertFeedbackRequest):
 @app.get("/evaluation", tags=["alerts"])
 async def evaluation_summary():
     return read_evaluation_summary(LOG_DIR)
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(
+        app,
+        host=os.getenv("NIDS_API_HOST", "127.0.0.1"),
+        port=int(os.getenv("NIDS_API_PORT", "27000")),
+        reload=True,
+        log_level="info",
+    )
