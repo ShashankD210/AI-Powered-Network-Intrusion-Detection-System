@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments and build output
+.venv/
+venv/
+dist/
+build/
+*.spec
+
+# Local configuration and runtime data
+.env
+.env.*
+!.env.example
+*.pid
+*.log
+*.jsonl
+
+# ML artifacts and captures
+*.pkl
+*.joblib
+*.pcap
+*.pcapng

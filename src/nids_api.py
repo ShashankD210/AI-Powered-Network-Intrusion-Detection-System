@@ -10,7 +10,7 @@ can drive the NIDS stack without shelling out.
 
 Run:
     pip install fastapi "uvicorn[standard]" pydantic
-    uvicorn nids_api:app --host 0.0.0.0 --port 27000 --reload
+    uvicorn nids_api:app --host 127.0.0.1 --port 27000 --reload
 
 Swagger UI:  http://localhost:27000/docs
 ReDoc:       http://localhost:27000/redoc
@@ -90,11 +90,20 @@ app = FastAPI(
     ],
 )
 
+# Keep browser access local by default; never use "*" for an admin API.
+_CORS_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv(
+        "NIDS_CORS_ORIGINS",
+        "http://127.0.0.1:27000,http://localhost:27000",
+    ).split(",")
+    if origin.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_CORS_ORIGINS,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 
@@ -263,6 +272,15 @@ _state: Dict[str, Any] = {
 # ──────────────────────────────────────────────────────────────
 def _utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _is_sensitive_env_key(key: str) -> bool:
+    """Identify environment variable names that should never be exposed by the API."""
+    normalized = key.upper()
+    return any(
+        marker in normalized
+        for marker in ("PASSWORD", "PASSWD", "SECRET", "TOKEN", "API_KEY", "ACCESS_KEY", "PRIVATE_KEY", "CREDENTIAL", "AUTH")
+    )
 
 
 def _read_pid(pid_file: Path) -> Optional[int]:
@@ -1035,7 +1053,7 @@ async def get_config():
             "suricata_yaml":  safe_read(CONFIG_DIR / "suricata.yaml"),
             "zeek_node_cfg":  safe_read(CONFIG_DIR / "zeek_node.cfg"),
             "ml_config_yaml": safe_read(CONFIG_DIR / "ml_config.yaml"),
-            "env":            safe_read(ENV_FILE),
+            "env":            "[redacted; use /config/env for filtered values]",
             "paths": {
                 "nids_dir":   str(NIDS_DIR),
                 "log_dir":    str(LOG_DIR),
@@ -1066,7 +1084,8 @@ async def get_env():
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
             key, _, val = line.partition("=")
-            env_vars[key.strip()] = val.strip()
+            env_key = key.strip()
+            env_vars[env_key] = "***REDACTED***" if _is_sensitive_env_key(env_key) else val.strip()
     return NIDSResponse(success=True, message="Environment variables", data=env_vars)
 
 
@@ -1285,8 +1304,8 @@ if __name__ == "__main__":
     import uvicorn
     uvicorn.run(
         app,
-        host="0.0.0.0",
-        port=27000,
+        host=os.getenv("NIDS_API_HOST", "127.0.0.1"),
+        port=int(os.getenv("NIDS_API_PORT", "27000")),
         reload=True,
         log_level="info",
     )

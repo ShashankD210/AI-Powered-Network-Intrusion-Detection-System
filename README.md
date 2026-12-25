@@ -78,12 +78,12 @@ pip install -r config/requirements.txt
 make run
 ```
 
-API runs on `http://0.0.0.0:27000`
+API runs on `http://127.0.0.1:27000` (loopback only by default). Set HOST=0.0.0.0 only behind a properly secured reverse proxy/firewall.
 
 ### Option 2: Direct uvicorn
 
 ```bash
-.venv/bin/uvicorn src.nids_api:app --host 0.0.0.0 --port 27000
+.venv/bin/uvicorn src.nids_api:app --host 127.0.0.1 --port 27000
 ```
 
 ### Option 3: Standalone executable (no venv / Python needed)
@@ -157,6 +157,18 @@ Common options:
 - `-i, --interface` — Network interface (default: `eth0`)
 - `-m, --mode` — `ids` (passive) or `ips` (inline blocking)
 - `-v, --verbose` — Verbose output
+
+## Detection pipeline maturity
+
+The current ML alert generator in the orchestration scripts is a synthetic/demo producer: it creates randomized sample alerts and does not yet consume live packet or flow features for model inference. Treat generated alerts and dashboard metrics as demonstration data, not validated detections. Before production deployment, implement and test a real ingestion-to-feature-to-model pipeline, calibrate thresholds against representative datasets, and measure false-positive/false-negative rates.
+
+## Security notes
+
+- The API controls local services and must not be exposed directly to an untrusted network.
+- The default bind address is 127.0.0.1; keep it loopback-only unless you place it behind an authenticated reverse proxy and firewall.
+- Browser CORS is restricted to local origins by default. Set NIDS_CORS_ORIGINS to a comma-separated allowlist when required.
+- /config/env masks values for environment keys containing PASSWORD, PASSWD, SECRET, TOKEN, API_KEY, PRIVATE_KEY, or CREDENTIAL; /config no longer returns the raw .env file.
+- Use a dedicated, least-privilege service account. Do not run the API as root unless packet capture or service control explicitly requires it.
 
 ## API Endpoints
 

@@ -2,20 +2,14 @@
 
 ## Supported Versions
 
-Use this section to tell people about which versions of your project are
-currently being supported with security updates.
-
-| Version | Supported          |
-| ------- | ------------------ |
-| 5.1.x   | :white_check_mark: |
-| 5.0.x   | :x:                |
-| 4.0.x   | :white_check_mark: |
-| < 4.0   | :x:                |
+Security fixes are currently applied to the latest version on the default branch (main). Older releases are not guaranteed to receive security updates.
 
 ## Reporting a Vulnerability
 
-Use this section to tell people how to report a vulnerability.
+Please report suspected vulnerabilities privately through GitHub's Report a vulnerability feature (Security tab) rather than opening a public issue. Include affected versions, reproduction steps, impact, and any suggested mitigation. Do not include live credentials, personal data, or production packet captures.
 
-Tell them where to go, how often they can expect to get an update on a
-reported vulnerability, what to expect if the vulnerability is accepted or
-declined, etc.
+We aim to acknowledge reports within 7 days and provide an initial assessment within 14 days. These are targets, not guarantees. We will coordinate a fix and disclosure timeline with the reporter before publishing details.
+
+## Deployment guidance
+
+The API can start and stop host services and inspect local configuration. Keep it bound to loopback unless protected by an authenticated reverse proxy and network firewall. Never publish .env files, model artifacts containing sensitive data, packet captures, or runtime logs.
