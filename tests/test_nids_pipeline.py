@@ -64,3 +64,12 @@ def test_fixture_events_are_parsed_and_inferred(monkeypatch, tmp_path):
     assert (tmp_path / "ml_alerts.jsonl").exists()
     saved = json.loads((tmp_path / "ml_alerts.jsonl").read_text().splitlines()[0])
     assert saved["alert_id"].startswith("NIDS-")
+
+def test_zeek_tsv_conn_log_fixture():
+    fixture = Path(__file__).parent / "fixtures" / "zeek-conn.log"
+    events = list(__import__("src.nids_pipeline", fromlist=["iter_zeek_json"]).iter_zeek_json(fixture))
+    assert len(events) == 1
+    features = event_to_features(events[0])
+    assert features["duration"] == 4.5
+    assert features["src_bytes"] == 1200
+    assert features["dst_bytes"] == 800
