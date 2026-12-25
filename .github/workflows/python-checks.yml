@@ -2,7 +2,7 @@ name: Python checks
 
 on:
   push:
-    branches: ["main", "security-and-maintenance-hardening"]
+    branches: ["main", "security-and-maintenance-hardening", "nids-production-readiness"]
   pull_request:
     branches: ["main"]
 
@@ -18,7 +18,11 @@ jobs:
         run: python -m pip install pytest numpy pandas joblib scikit-learn fastapi prometheus-client pyyaml httpx
       - name: Compile Python sources
         run: python -m compileall -q src scripts
+      - name: Validate shell launcher syntax
+        run: bash -n scripts/ai_nids.sh
       - name: Validate Compose and observability YAML
         run: python -c "import yaml; [yaml.safe_load(open(p)) for p in ['docker-compose.yml', 'observability/prometheus.yml', 'observability/grafana-datasource.yml']]"
+      - name: Validate Docker Compose configuration
+        run: cp .env.compose.example .env && docker compose config -q
       - name: Run unit and event-ingestion tests
         run: python -m pytest -q
