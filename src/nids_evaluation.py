@@ -27,13 +27,19 @@ def evaluate_csv(dataset: Path, model_dir: Path = DEFAULT_MODEL_DIR) -> dict[str
     model = joblib.load(model_dir / "rf_model.pkl")
     scaler = joblib.load(model_dir / "scaler.pkl")
     try:
-        from .nids_pipeline import FEATURE_NAMES
+        from .nids_pipeline import FEATURE_NAMES, MODEL_SCHEMA_VERSION
     except ImportError:
-        from nids_pipeline import FEATURE_NAMES
+        from nids_pipeline import FEATURE_NAMES, MODEL_SCHEMA_VERSION
+    metadata_path = model_dir / "model_metadata.json"
+    if not metadata_path.is_file():
+        raise ValueError("Model metadata missing; train using scripts/train_nids_model.py")
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    if metadata.get("schema_version") != MODEL_SCHEMA_VERSION or metadata.get("training_data_type") != "user_supplied_labeled_flows":
+        raise ValueError("Model is not compatible with the current flow-v1 schema or was not trained on labeled flow data")
     frame = pd.read_csv(dataset)
     if "true_label" not in frame:
         raise ValueError("Dataset must include a true_label column containing 0=benign, 1=malicious")
-    features = list(getattr(model, "feature_names_in_", getattr(scaler, "feature_names_in_", FEATURE_NAMES)))
+    features = list(metadata.get("feature_names", []))\n    if features != FEATURE_NAMES or list(getattr(scaler, "feature_names_in_", features)) != features:\n        raise ValueError("Model/scaler feature order does not match the flow-v1 schema")
     if not features:
         raise ValueError("Model artifact does not expose feature_names_in_; retrain with named feature columns")
     missing = sorted(set(features) - set(frame.columns))
