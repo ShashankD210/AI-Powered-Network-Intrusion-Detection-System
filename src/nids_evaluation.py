@@ -1,0 +1,86 @@
+"""Offline model evaluation and append-only false-positive feedback tracking.
+
+Input CSV columns: the model's feature columns, plus true_label (0/1).
+Optional predicted_label can be supplied for reviewed alerts. Metrics are
+computed against labels; do not report synthetic-data scores as production KPIs.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import joblib
+import numpy as np
+from sklearn.metrics import accuracy_score, confusion_matrix, precision_recall_fscore_support, roc_auc_score
+
+DEFAULT_MODEL_DIR = Path.home() / ".ai_nids/models"
+DEFAULT_LOG_DIR = Path.home() / ".ai_nids/logs"
+
+
+def evaluate_csv(dataset: Path, model_dir: Path = DEFAULT_MODEL_DIR) -> dict[str, Any]:
+    import pandas as pd
+    model = joblib.load(model_dir / "rf_model.pkl")
+    scaler = joblib.load(model_dir / "scaler.pkl")
+    frame = pd.read_csv(dataset)
+    if "true_label" not in frame:
+        raise ValueError("Dataset must include a true_label column containing 0=benign, 1=malicious")
+    features = list(getattr(model, "feature_names_in_", []))
+    if not features:
+        raise ValueError("Model artifact does not expose feature_names_in_; retrain with named feature columns")
+    missing = sorted(set(features) - set(frame.columns))
+    if missing:
+        raise ValueError(f"Dataset is missing model features: {missing}")
+    y_true = frame["true_label"].astype(int).to_numpy()
+    if not set(np.unique(y_true)).issubset({0, 1}):
+        raise ValueError("true_label values must be binary 0 or 1")
+    x = scaler.transform(frame[features])
+    y_pred = model.predict(x).astype(int)
+    tn, fp, fn, tp = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()
+    precision, recall, f1, _ = precision_recall_fscore_support(y_true, y_pred, average="binary", zero_division=0)
+    result: dict[str, Any] = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "dataset": str(dataset),
+        "samples": int(len(y_true)),
+        "accuracy": float(accuracy_score(y_true, y_pred)),
+        "precision": float(precision),
+        "recall": float(recall),
+        "f1": float(f1),
+        "true_positive": int(tp),
+        "false_positive": int(fp),
+        "true_negative": int(tn),
+        "false_negative": int(fn),
+        "false_positive_rate": float(fp / (fp + tn)) if fp + tn else 0.0,
+    }
+    if hasattr(model, "predict_proba") and len(np.unique(y_true)) == 2:
+        result["roc_auc"] = float(roc_auc_score(y_true, model.predict_proba(x)[:, 1]))
+    return result
+
+
+def record_feedback(alert_id: str, verdict: str, path: Path = DEFAULT_LOG_DIR / "alert_feedback.jsonl", notes: str = "") -> None:
+    if verdict not in {"false_positive", "true_positive", "benign", "malicious"}:
+        raise ValueError("verdict must be false_positive, true_positive, benign, or malicious")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"timestamp": datetime.now(timezone.utc).isoformat(), "alert_id": alert_id, "verdict": verdict, "notes": notes}) + "\n")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dataset", type=Path, required=True)
+    parser.add_argument("--model-dir", type=Path, default=DEFAULT_MODEL_DIR)
+    parser.add_argument("--output", type=Path, default=DEFAULT_LOG_DIR / "evaluation.jsonl")
+    args = parser.parse_args()
+    metrics = evaluate_csv(args.dataset, args.model_dir)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with args.output.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(metrics) + "\n")
+    print(json.dumps(metrics, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
