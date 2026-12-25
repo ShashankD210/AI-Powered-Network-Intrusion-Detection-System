@@ -158,6 +158,10 @@ Common options:
 - `-m, --mode` — `ids` (passive) or `ips` (inline blocking)
 - `-v, --verbose` — Verbose output
 
+## Detection pipeline maturity
+
+The current ML alert generator in the orchestration scripts is a synthetic/demo producer: it creates randomized sample alerts and does not yet consume live packet or flow features for model inference. Treat generated alerts and dashboard metrics as demonstration data, not validated detections. Before production deployment, implement and test a real ingestion-to-feature-to-model pipeline, calibrate thresholds against representative datasets, and measure false-positive/false-negative rates.
+
 ## Security notes
 
 - The API controls local services and must not be exposed directly to an untrusted network.
