@@ -196,7 +196,12 @@ class ModelBundle:
 
     def predict(self, values: dict[str, float]) -> tuple[int, float]:
         vector = np.asarray([[values.get(name, 0.0) for name in self.features]], dtype=float)
-        scaled = self.scaler.transform(vector)
+        if hasattr(self.scaler, "feature_names_in_"):
+            import pandas as pd
+            vector_input = pd.DataFrame(vector, columns=self.features)
+        else:
+            vector_input = vector
+        scaled = self.scaler.transform(vector_input)
         label = int(self.model.predict(scaled)[0])
         probabilities = getattr(self.model, "predict_proba", None)
         confidence = float(max(probabilities(scaled)[0])) if probabilities else float(label)
@@ -309,14 +314,18 @@ def iter_zeek_json(path: Path) -> Iterable[dict[str, Any]]:
             if line.startswith("#") or line.startswith("@"):
                 continue
             try:
-                yield json.loads(line)
+                event = json.loads(line)
+                event.setdefault("source", "zeek")
+                yield event
                 continue
             except json.JSONDecodeError:
                 pass
             if fields:
                 values = line.split("\t")
                 if len(values) == len(fields):
-                    yield {key: (None if value == "-" else value) for key, value in zip(fields, values)}
+                    event = {key: (None if value == "-" else value) for key, value in zip(fields, values)}
+                    event["source"] = "zeek"
+                    yield event
 
 
 def follow_file(path: Path, parser: Any, bundle: ModelBundle, logger: logging.Logger) -> None:
@@ -376,6 +385,7 @@ def follow_file(path: Path, parser: Any, bundle: ModelBundle, logger: logging.Lo
                 if not zeek_fields or len(values) != len(zeek_fields):
                     continue
                 event = {key: (None if value == "-" else value) for key, value in zip(zeek_fields, values)}
+                event["source"] = "zeek"
             if parser is iter_suricata and event.get("event_type") not in {"flow", "alert"}:
                 continue
             try:
