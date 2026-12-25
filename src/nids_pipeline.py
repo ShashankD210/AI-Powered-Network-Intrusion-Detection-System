@@ -253,7 +253,11 @@ def infer_event(event: dict[str, Any], bundle: ModelBundle, logger: logging.Logg
     append_jsonl(LOG_DIR / "features.jsonl", normalized)
     if SINKS:
         SINKS.publish("nids.features", normalized, "nids-features")
-    inference_started = time.perf_counter()\n    try:\n        label, confidence = bundle.predict(normalized["features"])\n    finally:\n        INFERENCE_LATENCY.labels(source).observe(time.perf_counter() - inference_started)
+    inference_started = time.perf_counter()
+    try:
+        label, confidence = bundle.predict(normalized["features"])
+    finally:
+        INFERENCE_LATENCY.labels(source).observe(time.perf_counter() - inference_started)
     if label != 1:
         return None
     alert = {
