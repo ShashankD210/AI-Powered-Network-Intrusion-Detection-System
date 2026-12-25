@@ -83,12 +83,41 @@ def read_evaluation_summary(log_dir: Path = DEFAULT_LOG_DIR) -> dict[str, Any]:
                 feedback[verdict] = feedback.get(verdict, 0) + 1
             except json.JSONDecodeError:
                 continue
-    return {"latest_metrics": latest, "feedback_counts": feedback}
+    reviewed = feedback.get("false_positive", 0) + feedback.get("true_positive", 0) + feedback.get("benign", 0) + feedback.get("malicious", 0)
+    reviewed_false_positive = feedback.get("false_positive", 0) + feedback.get("benign", 0)
+    reviewed_true_positive = feedback.get("true_positive", 0) + feedback.get("malicious", 0)
+    return {
+        "latest_metrics": latest,
+        "feedback_counts": feedback,
+        "review_metrics": {
+            "reviewed_alerts": reviewed,
+            "reviewed_false_positives": reviewed_false_positive,
+            "reviewed_true_positives": reviewed_true_positive,
+            "review_false_positive_rate": float(reviewed_false_positive / reviewed) if reviewed else None,
+            "review_precision": float(reviewed_true_positive / reviewed) if reviewed else None,
+        },
+    }
 
 
-def record_feedback(alert_id: str, verdict: str, path: Path = DEFAULT_LOG_DIR / "alert_feedback.jsonl", notes: str = "") -> None:
+def record_feedback(alert_id: str, verdict: str, path: Path = DEFAULT_LOG_DIR / "alert_feedback.jsonl", notes: str = "", alerts_path: Path | None = None) -> None:
     if verdict not in {"false_positive", "true_positive", "benign", "malicious"}:
         raise ValueError("verdict must be false_positive, true_positive, benign, or malicious")
+    if not alert_id or len(alert_id) > 128:
+        raise ValueError("alert_id must be a non-empty value of at most 128 characters")
+    source_alerts = alerts_path or (path.parent / "ml_alerts.jsonl")
+    if not source_alerts.is_file():
+        raise ValueError("No alert history exists; feedback must reference a recorded alert")
+    known = False
+    with source_alerts.open("r", encoding="utf-8") as alerts:
+        for line in alerts:
+            try:
+                if json.loads(line).get("alert_id") == alert_id:
+                    known = True
+                    break
+            except json.JSONDecodeError:
+                continue
+    if not known:
+        raise ValueError(f"Unknown alert_id: {alert_id}")
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps({"timestamp": datetime.now(timezone.utc).isoformat(), "alert_id": alert_id, "verdict": verdict, "notes": notes}) + "\n")
