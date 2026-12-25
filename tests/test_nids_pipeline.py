@@ -79,7 +79,7 @@ def test_tcp_flags_are_extracted_from_suricata_flow():
     features = event_to_features({"proto": "tcp", "tcp_flags": "0x12", "dest_port": 443})
     assert features["tcp_syn"] == 1.0
     assert features["tcp_ack"] == 1.0
-    assert features["service_http"] == 0.0
+    assert features["service_http"] == 1.0
 
 def test_suricata_signature_alerts_are_not_misclassified_as_ml_flows(monkeypatch, tmp_path):
     import src.nids_pipeline as pipeline
@@ -101,3 +101,8 @@ def test_suricata_signature_alerts_are_not_misclassified_as_ml_flows(monkeypatch
     assert alert["source"] == "suricata_signature"
     assert alert["severity"] == "critical"
     assert alert["model"] == "Suricata signature engine"
+
+def test_hex_tcp_flags_do_not_masquerade_as_zeek_history_letters():
+    features = event_to_features({"proto": "tcp", "tcp_flags": "0x0a"})
+    assert features["tcp_ack"] == 0.0
+    assert features["tcp_syn"] == 1.0
