@@ -29,8 +29,8 @@ def main():
     
     uvicorn.run(
         app,
-        host="0.0.0.0",
-        port=27000,
+        host=os.getenv("NIDS_API_HOST", "127.0.0.1"),
+        port=int(os.getenv('NIDS_API_PORT', '27000')),
         log_level="info",
         access_log=True,
     )
