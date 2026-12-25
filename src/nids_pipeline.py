@@ -26,7 +26,7 @@ import numpy as np
 LOG_DIR = Path(os.getenv("NIDS_LOG_DIR", Path.home() / ".ai_nids/logs"))
 MODEL_DIR = Path(os.getenv("NIDS_MODEL_DIR", Path.home() / ".ai_nids/models"))
 FEATURE_NAMES = [
-    "duration", "protocol_type", "src_bytes", "dst_bytes", "land",
+    "duration", "src_bytes", "dst_bytes", "land",
     "wrong_fragment", "urgent", "hot", "num_failed_logins", "logged_in",
     "num_compromised", "num_root", "num_file_creations", "num_shells",
     "num_access_files", "count", "srv_count", "serror_rate", "rerror_rate",
@@ -151,7 +151,7 @@ class ModelBundle:
             )
         self.model = joblib.load(model_path)
         self.scaler = joblib.load(scaler_path)
-        self.features = list(getattr(self.model, "feature_names_in_", FEATURE_NAMES))
+        self.features = list(getattr(self.model, "feature_names_in_", getattr(self.scaler, "feature_names_in_", FEATURE_NAMES)))
         self.model_name = type(self.model).__name__
 
     def predict(self, values: dict[str, float]) -> tuple[int, float]:
