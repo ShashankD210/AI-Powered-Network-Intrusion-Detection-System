@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+from collections import Counter
 import json
 import os
 from datetime import datetime, timezone
@@ -83,14 +84,16 @@ def read_evaluation_summary(log_dir: Path = DEFAULT_LOG_DIR) -> dict[str, Any]:
                 latest = json.loads(line)
             except json.JSONDecodeError:
                 continue
-    feedback: dict[str, int] = {}
+    latest_verdict_by_alert: dict[str, str] = {}
     if feedback_path.exists():
         for line in feedback_path.read_text(encoding="utf-8").splitlines():
             try:
-                verdict = json.loads(line).get("verdict", "unknown")
-                feedback[verdict] = feedback.get(verdict, 0) + 1
+                item = json.loads(line)
+                if item.get("alert_id"):
+                    latest_verdict_by_alert[str(item["alert_id"])] = str(item.get("verdict", "unknown"))
             except json.JSONDecodeError:
                 continue
+    feedback = dict(Counter(latest_verdict_by_alert.values()))
     reviewed = feedback.get("false_positive", 0) + feedback.get("true_positive", 0) + feedback.get("benign", 0) + feedback.get("malicious", 0)
     reviewed_false_positive = feedback.get("false_positive", 0) + feedback.get("benign", 0)
     reviewed_true_positive = feedback.get("true_positive", 0) + feedback.get("malicious", 0)
