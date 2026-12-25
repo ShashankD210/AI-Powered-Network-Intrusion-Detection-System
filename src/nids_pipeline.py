@@ -132,12 +132,12 @@ def event_to_features(event: dict[str, Any]) -> dict[str, float]:
     raw_flags = tcp.get("tcp_flags", event.get("tcp_flags", event.get("history", "")))
     flags_text = str(raw_flags).lower()
     try:
-        flags_number = int(str(raw_flags), 0)
+        flags_number = int(str(raw_flags), 16) if isinstance(raw_flags, str) else int(raw_flags)
     except (TypeError, ValueError):
         flags_number = 0
     def has_flag(name: str, mask: int, letter: str) -> float:
         return float(bool(flags_number & mask) or letter in flags_text)
-    http = service in {"http", "https", "http2"} or int(dst_port) in {80, 8080, 8000}
+    http = service in {"http", "https", "http2"} or int(dst_port) in {80, 443, 8000, 8080}
     dns = service == "dns" or int(dst_port) == 53
     return {
         "duration": duration,
