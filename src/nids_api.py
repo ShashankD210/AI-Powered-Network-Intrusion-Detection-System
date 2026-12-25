@@ -39,6 +39,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from prometheus_client import Counter, generate_latest, CONTENT_TYPE_LATEST
+
+logging.basicConfig(level=os.getenv("NIDS_LOG_LEVEL", "INFO").upper(), format="%(message)s")
 try:
     from .security_middleware import install_security
 except ImportError:
