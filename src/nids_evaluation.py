@@ -25,10 +25,11 @@ def evaluate_csv(dataset: Path, model_dir: Path = DEFAULT_MODEL_DIR) -> dict[str
     import pandas as pd
     model = joblib.load(model_dir / "rf_model.pkl")
     scaler = joblib.load(model_dir / "scaler.pkl")
+    from nids_pipeline import FEATURE_NAMES
     frame = pd.read_csv(dataset)
     if "true_label" not in frame:
         raise ValueError("Dataset must include a true_label column containing 0=benign, 1=malicious")
-    features = list(getattr(model, "feature_names_in_", []))
+    features = list(getattr(model, "feature_names_in_", getattr(scaler, "feature_names_in_", FEATURE_NAMES)))
     if not features:
         raise ValueError("Model artifact does not expose feature_names_in_; retrain with named feature columns")
     missing = sorted(set(features) - set(frame.columns))
