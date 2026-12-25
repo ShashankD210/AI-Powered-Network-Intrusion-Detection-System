@@ -51,6 +51,8 @@ class RoleAuthMiddleware(BaseHTTPMiddleware):
         required = "viewer"
         if request.method not in READ_ONLY_METHODS:
             required = "operator"
+        if path.endswith("/feedback"):
+            required = "analyst"
         if path.startswith("/config") and request.method not in READ_ONLY_METHODS:
             required = "admin"
         if ROLE_LEVEL[role] < ROLE_LEVEL[required]:
