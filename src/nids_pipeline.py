@@ -13,6 +13,7 @@ import os
 import signal
 import socket
 import sys
+import threading
 import time
 import uuid
 from collections import defaultdict
@@ -358,8 +359,21 @@ def main() -> int:
         paths = [p for p in (args.suricata_eve, args.zeek_conn) if p]
         if not paths:
             paths = [args.suricata_eve]
-        for path in paths:
-            follow_file(path, iter_zeek_json if path == args.zeek_conn else iter_suricata, bundle, logger)
+        readers = [
+            threading.Thread(
+                target=follow_file,
+                args=(path, iter_zeek_json if path == args.zeek_conn else iter_suricata, bundle, logger),
+                daemon=True,
+                name=f"reader-{path.name}",
+            )
+            for path in paths
+        ]
+        for reader in readers:
+            reader.start()
+        while not STOP and any(reader.is_alive() for reader in readers):
+            time.sleep(0.5)
+        for reader in readers:
+            reader.join(timeout=2)
     return 0
 
 
