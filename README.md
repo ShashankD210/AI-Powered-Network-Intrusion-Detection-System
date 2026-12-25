@@ -419,7 +419,7 @@ python scripts/train_nids_model.py --dataset /path/to/labeled-flows.csv --model-
 python src/nids_evaluation.py --dataset /path/to/held-out-labeled-flows.csv --model-dir ./models
 ```
 
-Training writes `rf_model.pkl`, `scaler.pkl`, and `model_metadata.json`. The inference worker rejects legacy models without matching `flow-v1` metadata; retrain using real labeled flows rather than using the old synthetic NSL-KDD-style demo trainer. Evaluation records accuracy, precision, recall, F1, confusion counts, false-positive rate and ROC AUC. Analyst feedback is accepted only for an alert ID already present in the alert log; `GET /evaluation` reports both offline metrics and reviewed-alert false-positive/precision rates.
+Training writes `rf_model.pkl`, `scaler.pkl`, and `model_metadata.json`. The inference worker rejects legacy models without matching `flow-v1` metadata; retrain using real labeled flows rather than using the old synthetic NSL-KDD-style demo trainer. Evaluation records accuracy, precision, recall, F1, confusion counts, false-positive rate (FPR), false-negative rate (FNR), benign/malicious class support, and ROC AUC when both classes are present. FPR or FNR is `null` when its denominator class is absent; do not interpret an undefined rate as zero. Metrics are meaningful only for a representative, independently held-out labeled dataset. Analyst feedback is accepted only for an alert ID already present in the alert log; `GET /evaluation` reports both offline metrics and reviewed-alert false-positive/precision rates.
 ## API authentication and roles
 
 Protected API routes require a bearer token. Configure a JSON token-to-role map in `NIDS_API_TOKENS` (or a single admin token with `NIDS_API_TOKEN`). Roles are:
