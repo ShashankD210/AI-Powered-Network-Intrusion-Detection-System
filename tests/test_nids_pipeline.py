@@ -111,3 +111,23 @@ def test_hex_tcp_flags_do_not_masquerade_as_zeek_history_letters():
     features = event_to_features({"proto": "tcp", "tcp_flags": "0x0a"})
     assert features["tcp_ack"] == 0.0
     assert features["tcp_syn"] == 1.0
+
+def test_zeek_conn_fixture_reaches_feature_to_model_inference(monkeypatch, tmp_path):
+    import src.nids_pipeline as pipeline
+
+    class PositiveModel:
+        model_name = "FixtureModel"
+        def predict(self, features):
+            assert features["src_packets"] == 2
+            assert features["dst_packets"] == 1
+            assert features["dst_port"] == 443
+            return 1, 0.91
+
+    monkeypatch.setattr(pipeline, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(pipeline, "SINKS", None)
+    fixture = Path(__file__).parent / "fixtures" / "zeek-conn.log"
+    event = next(iter(pipeline.iter_zeek_json(fixture)))
+    alert = pipeline.infer_event(event, PositiveModel(), logging.getLogger("test"))
+    assert alert is not None
+    assert alert["source"] == "zeek"
+    assert alert["confidence"] == 0.91
