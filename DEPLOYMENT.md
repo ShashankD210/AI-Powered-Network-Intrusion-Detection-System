@@ -23,13 +23,13 @@ Copy the generated `NIDS_API_TOKENS=...` line into `.env`, replace the interface
 Run the read-only preflight:
 
 ```bash
-scripts/deploy_preflight.sh --interface "$NIDS_INTERFACE" --model-dir "$NIDS_MODEL_PATH"
+bash scripts/deploy_preflight.sh --interface eth0 --model-dir ./models
 ```
 
 To validate a labeled CSV before training:
 
 ```bash
-scripts/deploy_preflight.sh --dataset /secure/path/train-flows.csv --interface "$NIDS_INTERFACE" --model-dir "$NIDS_MODEL_PATH"
+bash scripts/deploy_preflight.sh --dataset /secure/path/train-flows.csv --interface "$NIDS_INTERFACE" --model-dir "$NIDS_MODEL_PATH"
 ```
 
 The preflight checks Docker/Compose availability, the selected host interface, role-token structure, required model artifacts, optional CSV schema/class counts, and Compose interpolation. It never starts containers, changes host settings, or captures packets. It checks column presence and minimum label counts, not data provenance or label correctness.
