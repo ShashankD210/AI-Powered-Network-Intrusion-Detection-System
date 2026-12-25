@@ -16,7 +16,8 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_NUM_PARTITIONS: 3
-    ports: ["9092:9092"]
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    ports: ["127.0.0.1:9092:9092"]
     volumes: ["kafka_data:/var/lib/kafka/data"]
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
@@ -30,7 +31,7 @@ services:
       discovery.type: single-node
       xpack.security.enabled: "false"
       ES_JAVA_OPTS: -Xms1g -Xmx1g
-    ports: ["9200:9200"]
+    ports: ["127.0.0.1:9200:9200"]
     volumes: ["es_data:/usr/share/elasticsearch/data"]
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:9200/_cluster/health >/dev/null"]
@@ -52,7 +53,6 @@ services:
       KAFKA_BROKER: kafka:9092
       ES_HOST: elasticsearch
       ELASTICSEARCH_URL: http://elasticsearch:9200
-      KAFKA_BROKER: kafka:9092
       NIDS_SURICATA_EVE: /sensor-logs/suricata/eve.json
       NIDS_ZEEK_CONN_LOG: /sensor-logs/zeek/conn.log
     ports: ["127.0.0.1:27000:27000"]
@@ -91,7 +91,6 @@ services:
     volumes:
       - ./observability/fluent-bit.conf:/fluent-bit/etc/fluent-bit.conf:ro
       - /var/lib/docker/containers:/var/lib/docker/containers:ro
-      - /var/run/docker.sock:/var/run/docker.sock:ro
 
   prometheus:
     image: prom/prometheus:v2.54.1
