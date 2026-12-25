@@ -25,7 +25,10 @@ def evaluate_csv(dataset: Path, model_dir: Path = DEFAULT_MODEL_DIR) -> dict[str
     import pandas as pd
     model = joblib.load(model_dir / "rf_model.pkl")
     scaler = joblib.load(model_dir / "scaler.pkl")
-    from nids_pipeline import FEATURE_NAMES
+    try:
+        from .nids_pipeline import FEATURE_NAMES
+    except ImportError:
+        from nids_pipeline import FEATURE_NAMES
     frame = pd.read_csv(dataset)
     if "true_label" not in frame:
         raise ValueError("Dataset must include a true_label column containing 0=benign, 1=malicious")
