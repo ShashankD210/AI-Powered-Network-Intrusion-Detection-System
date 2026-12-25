@@ -73,7 +73,8 @@ def train(dataset: Path, model_dir: Path) -> dict:
         "false_negative": int(fn),
         "false_positive_rate": float(fp / (fp + tn)) if fp + tn else 0.0,
         "roc_auc": float(roc_auc_score(y_test, model.predict_proba(x_test_scaled)[:, 1])),
-        "feature_names": FEATURE_NAMES,\n        "schema_version": MODEL_SCHEMA_VERSION,
+        "feature_names": FEATURE_NAMES,
+        "schema_version": MODEL_SCHEMA_VERSION,
         "training_data_type": "user_supplied_labeled_flows",
     }
     model_dir.mkdir(parents=True, exist_ok=True)
