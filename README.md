@@ -2,7 +2,7 @@
 
 AI-Powered Network Intrusion Detection System — API v3.1
 
-A production-ready NIDS stack combining signature-based detection (Suricata, Zeek) with machine learning (Random Forest, Isolation Forest, LSTM, Autoencoder) served through a FastAPI REST interface. Includes Kafka for streaming, Elasticsearch for storage, and a standalone Linux executable.
+A modular NIDS stack combining signature-based detection (Suricata, Zeek) with machine learning (Random Forest, Isolation Forest, LSTM, Autoencoder) served through a FastAPI REST interface. Includes Kafka for streaming, Elasticsearch for storage, and a standalone Linux executable.
 
 ## Features
 
@@ -20,7 +20,7 @@ A production-ready NIDS stack combining signature-based detection (Suricata, Zee
 ## Prerequisites
 
 - **Linux** (primary), **macOS** (limited), **Windows** (WSL recommended)
-- Python 3.8+ (system or via pyenv)
+- Python 3.10+ (system or via pyenv)
 - `python3 -m venv` support
 - 4+ GB RAM recommended (ML dependencies are large)
 - Root / sudo for network capture and service installation
@@ -190,7 +190,7 @@ Once the server is running, endpoints are available under `http://localhost:2700
 | `POST` | `/start/ml-engine` | Start ML inference engine |
 | `POST` | `/stop/{component}` | Stop single component |
 | `GET` | `/alerts` | Recent alerts (filterable) |
-| `GET` | `/alerts/stats` | Alert statistics |
+| `GET` | `/alerts/stats` | Alert statistics |\n| `POST` | `/alerts/{alert_id}/feedback` | Record analyst verdict / false-positive review |\n| `GET` | `/evaluation` | Latest evaluation and feedback summary |\n| `GET` | `/metrics` | Prometheus metrics (unauthenticated scrape endpoint) |
 | `GET` | `/alerts/stream` | Live alert stream (SSE) |
 | `GET` | `/config` | All config files as JSON |
 | `GET` | `/config/env` | `.env` variables |
