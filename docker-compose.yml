@@ -127,7 +127,9 @@ services:
     image: grafana/grafana:11.2.2
     profiles: ["observability"]
     ports: ["127.0.0.1:3000:3000"]
-    volumes:\n      - grafana_data:/var/lib/grafana\n      - ./observability/grafana-datasource.yml:/etc/grafana/provisioning/datasources/ai-nids.yml:ro
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./observability/grafana-datasource.yml:/etc/grafana/provisioning/datasources/ai-nids.yml:ro
 
 volumes:
   kafka_data:
