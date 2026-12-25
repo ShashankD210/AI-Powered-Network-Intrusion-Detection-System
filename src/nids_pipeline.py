@@ -273,7 +273,7 @@ def infer_event(event: dict[str, Any], bundle: ModelBundle, logger: logging.Logg
         "confidence": round(confidence, 5),
         "model": bundle.model_name,
         "action": "logged",
-        "source": event.get("event_type") or event.get("service") or "network_event",
+        "source": "suricata" if event.get("event_type") == "flow" else "pcap" if event.get("source") == "pcap" else "zeek" if "id.orig_h" in event else "network_event",
     }
     append_jsonl(LOG_DIR / "ml_alerts.jsonl", alert)
     ML_ALERTS.labels(alert["severity"]).inc()
