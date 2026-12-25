@@ -400,3 +400,40 @@ sudo ./scripts/ai_nids.sh start --interface eth0 --mode ids
 ## License
 
 MIT
+
+## Real event ingestion and ML inference
+
+The ML engine no longer creates randomized alerts. It reads Suricata EVE flow/alert JSON and Zeek connection logs (JSON or TSV), normalizes events into the training feature schema, applies the saved scaler and Random Forest model, and writes model-positive alerts to `~/.ai_nids/logs/ml_alerts.jsonl`. Optional Scapy packet capture is available with `NIDS_CAPTURE_INTERFACE`; it requires packet-capture privileges.
+
+Train and evaluate with **representative, labeled traffic** before using alerts operationally:
+
+```bash
+python src/nids_evaluation.py --dataset /path/to/labeled-flows.csv
+```
+
+The CSV must contain the model feature columns and `true_label` (0=benign, 1=malicious). Evaluation records accuracy, precision, recall, F1, confusion counts, false-positive rate and ROC AUC when available. The API exposes `GET /evaluation` and `POST /alerts/{alert_id}/feedback`; analysts can record false-positive/true-positive reviews. Current repository training data generation is synthetic and must not be treated as production validation.
+
+## API authentication and roles
+
+Protected API routes require a bearer token. Configure a JSON token-to-role map in `NIDS_API_TOKENS` (or a single admin token with `NIDS_API_TOKEN`). Roles are:
+
+| Role | Permissions |
+|---|---|
+| viewer | Read API data and status |
+| analyst | Viewer plus alert feedback |
+| operator | Viewer plus start/stop operations |
+| admin | All operations, including configuration writes |
+
+The API fails closed with HTTP 503 if no token is configured. `NIDS_API_AUTH_DISABLED=true` is only for isolated local development. Keep the API on loopback or behind a trusted TLS reverse proxy.
+
+## Docker Compose stack
+
+Copy `.env.compose.example` to `.env`, replace every example token with a unique high-entropy value, then run:
+
+```bash
+docker compose up -d --build
+docker compose --profile sensors up -d
+docker compose --profile observability up -d
+```
+
+The Compose file provisions Kafka (single-node KRaft), Elasticsearch, the API, optional Suricata/Zeek sensors, Fluent Bit log forwarding, Prometheus and Grafana. Sensor capture uses host networking and elevated packet-capture capabilities; enable the `sensors` profile only on a host/interface you are authorized to monitor. The bundled Elasticsearch security-disabled configuration is for local development only, not internet-facing deployment. Prometheus is at localhost:9090 and Grafana at localhost:3000 when the observability profile is enabled.
